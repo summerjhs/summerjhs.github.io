@@ -629,6 +629,8 @@ const LOUPE_SIZE = 260;
 let loupeZoom = 3, loupeEnabled = true, lastMouse = null;   // 돋보기는 기본 켜짐 (마우스를 올리면 확대)
 /* 커서 가이드: 마우스 포인터에 '이 크기' 박스를 그려 작은 객체의 크기를 가늠 */
 let cursorBox = false, cursorW = 5, cursorH = 5;
+/* 실제 크기(1:1) 보기 — 화면에 맞춰 줄이지 않고 원본 픽셀 그대로, 넘치면 스크롤 */
+let actualSize = false;
 
 async function openLightbox(idx, focusSi){
   if(idx < 0 || idx >= S.items.length) return;
@@ -644,7 +646,9 @@ async function openLightbox(idx, focusSi){
   S.sel = (focusSi != null && shapesOf(it.base)[focusSi]) ? {mode:'shape', i:focusSi} : null;
   S.lastViewed = {base:it.base, si:focusSi != null ? focusSi : null};
   markSeen(it.base);
+  $('lbstage').classList.toggle('actual', actualSize);
   renderSide(); await drawLightbox();
+  if(actualSize) centerActualView();
 }
 /* restore=false 면 위치 복원 없이 닫기만 (폴더를 새로 여는 경우) */
 async function closeLightbox(restore){
@@ -689,10 +693,17 @@ async function drawLightbox(){
       drawEditHandles($('lbcv').getContext('2d'), shapesOf(it.base), r.W, r.H, r.vp, lbIpp(),
                       (S.selBase === it.base && S.sel && S.sel.mode === 'shape') ? S.sel : null, editHover);
   }catch(e){}
+  updateLbCaption();
+  if(loupeEnabled && lastMouse) drawLoupe();
+}
+function updateLbCaption(){
+  const it = S.items[S.lbIdx]; if(!it) return;
   const d = S.docs.get(it.base);
   const FMT_LABEL = {yolo:'YOLO', voc:'VOC XML', labelme:'LabelMe', coco:'COCO', labelit:'labelit.pro'};
-  $('lbcap').textContent = `${it.name}  ·  ${shapesOf(it.base).length} obj  ·  ${d ? (FMT_LABEL[d.fmt] || d.fmt) : '라벨 없음'}  ·  ${S.lbIdx+1}/${S.items.length}`;
-  if(loupeEnabled && lastMouse) drawLoupe();
+  const cv = $('lbcv'), r = cv.getBoundingClientRect();
+  const zoom = (cv.width && r.width) ? Math.round(r.width / cv.width * 100) : 100;
+  $('lbcap').textContent = `${it.name}  ·  ${shapesOf(it.base).length} obj  ·  ` +
+    `${d ? (FMT_LABEL[d.fmt] || d.fmt) : '라벨 없음'}  ·  ${zoom}%${actualSize ? ' (1:1)' : ''}  ·  ${S.lbIdx+1}/${S.items.length}`;
 }
 function lbStep(d){
   const n = S.lbIdx + d;
@@ -700,7 +711,7 @@ function lbStep(d){
   S.lbIdx = n; S.selBase = S.items[n].base; S.sel = null;
   S.lastViewed = {base:S.items[n].base, si:null};
   markSeen(S.items[n].base);
-  renderSide(); drawLightbox();
+  renderSide(); drawLightbox().then(() => { if(actualSize) centerActualView(); });
 }
 
 /* ---- 선택 · 오류 편집 ---- */
@@ -711,7 +722,21 @@ function curErr(){
   return arr.find(e => e.kind === 'point' && e.x === sel.x && e.y === sel.y) || null;
 }
 function ensureArr(base){ let a = S.errors.get(base); if(!a){ a = []; S.errors.set(base, a); } return a; }
-function selectShape(base, i){ S.selBase = base; S.sel = {mode:'shape', i}; renderSide(); drawLightbox(); }
+function selectShape(base, i, reveal){
+  S.selBase = base; S.sel = {mode:'shape', i};
+  renderSide();
+  drawLightbox().then(() => { if(reveal && actualSize) revealSelectedActual(); });
+}
+/* 1:1 보기에서 선택한 객체의 중심이 화면 밖이면 그쪽으로 스크롤 (보이는 중이면 그대로) */
+function revealSelectedActual(){
+  const st = $('lbstage'), d = S.lbDim; if(!d || !S.sel || S.sel.mode !== 'shape') return;
+  const sh = shapesOf(S.selBase)[S.sel.i]; if(!sh) return;
+  const r = shapeRect(sh, d.W, d.H), vp = d.vp;
+  const cx = r.x + r.w/2 - vp.x, cy = r.y + r.h/2 - vp.y;
+  const inView = cx >= st.scrollLeft && cx <= st.scrollLeft + st.clientWidth &&
+                 cy >= st.scrollTop  && cy <= st.scrollTop  + st.clientHeight;
+  if(!inView) centerActualView();
+}
 function selectPointAt(base, nx, ny){
   let best = null, bd = 0.03*0.03;
   for(const e of errsOf(base)){
@@ -726,7 +751,7 @@ function selectErrIdx(base, n){
   const e = errsOf(base)[n]; if(!e) return;
   S.selBase = base;
   S.sel = e.kind === 'shape' ? {mode:'shape', i:e.i} : {mode:'point', x:e.x, y:e.y};
-  renderSide(); drawLightbox();
+  renderSide(); drawLightbox().then(() => { if(actualSize) centerActualView(); });
 }
 function setError(base, type){
   const sel = S.sel; if(!sel) return;
@@ -910,7 +935,7 @@ function renderSide(){
   }
   p.innerHTML = html;
 
-  p.querySelectorAll('.ob-row[data-oi]').forEach(el => el.onclick = () => selectShape(base, +el.dataset.oi));
+  p.querySelectorAll('.ob-row[data-oi]').forEach(el => el.onclick = () => selectShape(base, +el.dataset.oi, true));
   p.querySelectorAll('.ep-type').forEach(b => b.onclick = () => setError(base, b.dataset.t));
   p.querySelectorAll('.ep-chg').forEach(b => b.onclick = () => { if(sel && sel.mode === 'shape') changeClass(base, sel.i, +b.dataset.cc); });
   p.querySelectorAll('.ep-cls').forEach(b => b.onclick = () => setCorrect(base, +b.dataset.c));
@@ -1098,12 +1123,45 @@ function updateGuide(){
   /* 캔버스 1px = 이미지 1px 이므로 표시 배율만 곱하면 된다 ('라벨 영역만'으로 잘려도 동일) */
   const sx = r.width / cv.width, sy = r.height / cv.height;
   const w = Math.max(1, cursorW * sx), h = Math.max(1, cursorH * sy);
-  const stage = $('lbstage').getBoundingClientRect();
+  const st = $('lbstage'), stage = st.getBoundingClientRect();
   gb.style.width = w + 'px'; gb.style.height = h + 'px';
-  gb.style.left = (lastMouse.x - stage.left - w/2) + 'px';
-  gb.style.top  = (lastMouse.y - stage.top  - h/2) + 'px';
+  gb.style.left = (lastMouse.x - stage.left + st.scrollLeft - w/2) + 'px';
+  gb.style.top  = (lastMouse.y - stage.top  + st.scrollTop  - h/2) + 'px';
   gb.dataset.size = `${cursorW}×${cursorH}px`;
   gb.classList.add('on');
+}
+function setActualSize(on){
+  actualSize = on;
+  const st = $('lbstage');
+  st.classList.toggle('actual', on);
+  const cb = $('actualSize'); if(cb) cb.checked = on;
+  saveSettings();
+  if(!lbOn()) return;
+  if(on) requestAnimationFrame(() => centerActualView());
+  updateLbCaption();
+  if(loupeEnabled) drawLoupe();
+  updateGuide();
+}
+/* 1:1로 켰을 때 볼 지점으로 스크롤 — 선택 객체 > 어노테이션 전체 > 이미지 가운데 */
+function centerActualView(){
+  const st = $('lbstage'), cv = $('lbcv');
+  if(!st.classList.contains('actual')) return;
+  const it = S.items[S.lbIdx]; if(!it) return;
+  const d = S.lbDim || {}, vp = d.vp || {x:0, y:0, w:cv.width, h:cv.height};
+  const shapes = shapesOf(it.base);
+  let cx = vp.x + vp.w/2, cy = vp.y + vp.h/2;
+  const sel = (S.selBase === it.base && S.sel) ? S.sel : null;
+  if(sel && sel.mode === 'shape' && shapes[sel.i]){
+    const r = shapeRect(shapes[sel.i], d.W, d.H);
+    cx = r.x + r.w/2; cy = r.y + r.h/2;
+  } else if(sel && sel.mode === 'point'){
+    cx = sel.x * d.W; cy = sel.y * d.H;
+  } else {
+    const b = annBounds(shapes, errsOf(it.base), d.W, d.H);
+    if(b){ cx = b.x + b.w/2; cy = b.y + b.h/2; }
+  }
+  st.scrollLeft = Math.max(0, (cx - vp.x) - st.clientWidth/2);
+  st.scrollTop  = Math.max(0, (cy - vp.y) - st.clientHeight/2);
 }
 function setCursorBox(on){
   cursorBox = on;
@@ -1139,9 +1197,9 @@ function drawLoupe(){
     g.moveTo(LOUPE_SIZE/2 - 8, LOUPE_SIZE/2); g.lineTo(LOUPE_SIZE/2 + 8, LOUPE_SIZE/2);
     g.stroke();
   }
-  const stage = $('lbstage').getBoundingClientRect();
-  lp.style.left = (lastMouse.x - stage.left - LOUPE_SIZE/2) + 'px';
-  lp.style.top  = (lastMouse.y - stage.top  - LOUPE_SIZE/2) + 'px';
+  const st = $('lbstage'), stage = st.getBoundingClientRect();
+  lp.style.left = (lastMouse.x - stage.left + st.scrollLeft - LOUPE_SIZE/2) + 'px';
+  lp.style.top  = (lastMouse.y - stage.top  + st.scrollTop  - LOUPE_SIZE/2) + 'px';
   lp.classList.add('on');
 }
 function setLoupe(on){
@@ -1264,6 +1322,7 @@ document.addEventListener('keydown', e => {
   if(t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT')) return;
   if(e.key === '/' && !lbOn()){ $('q').focus(); $('q').select(); e.preventDefault(); return; }
   if(e.code === 'KeyE'){ setEditMode(!editMode); e.preventDefault(); return; }
+  if(e.code === 'Digit0' || e.code === 'Numpad0'){ setActualSize(!actualSize); e.preventDefault(); return; }
   if(e.code === 'KeyH'){
     const on = !$('showShapes').checked;
     $('showShapes').checked = on; VIEW.show = on;
@@ -1288,7 +1347,7 @@ document.addEventListener('keydown', e => {
     const it = S.items[S.lbIdx]; if(!it) return;
     const n = shapesOf(it.base).length; if(!n) return;
     const cur = (S.sel && S.sel.mode === 'shape') ? S.sel.i : -1;
-    selectShape(it.base, (cur + (e.shiftKey ? n - 1 : 1)) % n);
+    selectShape(it.base, (cur + (e.shiftKey ? n - 1 : 1)) % n, true);
     e.preventDefault(); return;
   }
   if(e.key === 'Delete' || e.key === 'Backspace'){
@@ -1837,7 +1896,7 @@ function saveSettings(){
       cardSize:$('cardSize').value, perPage:$('perPage').value,
       lineW:VIEW.lineW, labelScale:VIEW.labelScale, fillAlpha:VIEW.fillAlpha, labelMode:VIEW.labelMode,
       show:VIEW.show, vertices:VIEW.vertices, fitAnn:VIEW.fitAnn, markSeen:VIEW.markSeen,
-      cursorBox, cursorW, cursorH,
+      cursorBox, cursorW, cursorH, actualSize,
       loupe:loupeEnabled, zoom:loupeZoom
     }));
   }catch(e){}
@@ -1855,6 +1914,8 @@ function applySettings(o){
   if(o.fitAnn != null){ VIEW.fitAnn = !!o.fitAnn; $('fitAnn').checked = VIEW.fitAnn; }
   if(o.markSeen != null){ VIEW.markSeen = !!o.markSeen; $('markSeen').checked = VIEW.markSeen; }
   if(o.cursorBox != null){ cursorBox = !!o.cursorBox; $('cursorBox').checked = cursorBox; }
+  if(o.actualSize != null){ actualSize = !!o.actualSize; $('actualSize').checked = actualSize;
+    $('lbstage').classList.toggle('actual', actualSize); }
   if(o.cursorW != null){ cursorW = +o.cursorW; $('cursorW').value = cursorW; }
   if(o.cursorH != null){ cursorH = +o.cursorH; $('cursorH').value = cursorH; }
   if(o.loupe != null){ loupeEnabled = !!o.loupe; $('loupeOn').checked = loupeEnabled; }
@@ -1863,6 +1924,7 @@ function applySettings(o){
   syncDispLabels();
 }
 $('editBtn').addEventListener('click', () => setEditMode(!editMode));
+$('actualSize').addEventListener('change', e => setActualSize(e.target.checked));
 $('cursorBox').addEventListener('change', e => { setCursorBox(e.target.checked); saveSettings(); });
 function readCursorSize(){
   const clamp = (v, d) => { v = Math.round(+v); return (Number.isFinite(v) && v >= 1 && v <= 500) ? v : d; };
@@ -1890,7 +1952,7 @@ $('clearSeen').addEventListener('click', () => {
 $('dispReset').addEventListener('click', () => {
   applySettings({cardSize:300, perPage:'60', lineW:2, labelScale:1, fillAlpha:0.14, labelMode:'class',
                  show:true, vertices:false, fitAnn:false, markSeen:true, loupe:true, zoom:3,
-                 cursorBox:false, cursorW:5, cursorH:5});
+                 cursorBox:false, cursorW:5, cursorH:5, actualSize:false});
   saveSettings(); redrawAll();
 });
 
