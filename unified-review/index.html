@@ -4,14 +4,14 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>통합 어노테이션 검수 툴</title>
-<link rel="stylesheet" href="style.css?v=261112a">
+<link rel="stylesheet" href="style.css?v=261112b">
 </head>
 <body>
 
 <header>
   <!-- 1행: 데이터 열기 + 현재 상태 -->
   <div class="row">
-    <h1>통합 어노테이션 검수 툴<span class="sub" id="build" title="빌드 버전 — 최신인지 확인용">261112a</span></h1>
+    <h1>통합 어노테이션 검수 툴<span class="sub" id="build" title="빌드 버전 — 최신인지 확인용">261112b</span></h1>
 
     <label class="file btn primary" title="검수할 이미지가 든 폴더"><span>📁 이미지 폴더</span>
       <input type="file" id="imgIn" webkitdirectory directory multiple></label>
@@ -245,7 +245,7 @@
       클래스가 많으면 접혀 있고 <b>+N개 더</b>로 펼칩니다.<br>
       <b>👁 표시</b> 안의 설정(카드 크기·선 굵기·라벨 크기·채우기·돋보기 등)은 브라우저에 기억되어 다음에 열어도 유지됩니다.
       <div class="st-h">버전</div>
-      현재 빌드 <b>261112a</b>. 기능이 예전 그대로라면 브라우저가 이전 파일을 캐시하고 있는 것이니
+      현재 빌드 <b>261112b</b>. 기능이 예전 그대로라면 브라우저가 이전 파일을 캐시하고 있는 것이니
       <kbd>⌘</kbd><kbd>⇧</kbd><kbd>R</kbd>(윈도우는 <kbd>Ctrl</kbd><kbd>F5</kbd>)로 강력 새로고침 하세요.
       <div class="st-h">수정 모드 (좌표 고치기)</div>
       상단 <b>✏️ 수정 모드</b>를 한 번 켜 두면 <b>모든 이미지</b>에서 좌표를 고칠 수 있습니다(이미지마다 다시 켤 필요 없음).
@@ -273,6 +273,11 @@
       한 번이라도 확대해서 본 이미지는 카드 테두리가 <b>초록색</b>으로 바뀌고 파일명 앞에 ✓가 붙습니다.
       마지막으로 본 카드는 테두리가 더 진하게 표시됩니다. 상단 <b>본 12 / 330</b> 칩으로 진행률을 볼 수 있고,
       「👁 표시 → 진행 표시」에서 끄거나 기록을 지울 수 있습니다.
+      <div class="st-h">실수로 페이지를 벗어나지 않게</div>
+      맥 트랙패드에서 <b>두 손가락으로 옆으로 쓸어도</b> 이전 페이지로 넘어가지 않습니다(가로 쓸기 제스처 차단).
+      실제 크기(1:1) 보기처럼 가로로 스크롤할 수 있는 곳에서는 평소대로 스크롤됩니다.<br>
+      이미지나 라벨을 열어 둔 상태에서 뒤로 가기·새로고침·탭 닫기를 하면
+      브라우저가 <b>정말 나갈지 확인</b>하는 창을 띄웁니다.
       <div class="st-h">단축키</div>
       <kbd>0</kbd> 실제 크기(1:1) · <kbd>E</kbd> 수정 모드 · <kbd>/</kbd> 검색창으로 · <kbd>H</kbd> 도형/라벨 표시 토글 · <kbd>A</kbd> 라벨 영역만 크게 보기 · <kbd>Z</kbd> 돋보기 켜기/끄기 · <kbd>+</kbd><kbd>-</kbd> 돋보기 배율 ·
       <kbd>←</kbd><kbd>→</kbd>/<kbd>D</kbd><kbd>F</kbd> 이전·다음 이미지 · <kbd>Tab</kbd> 다음 객체 ·
@@ -281,8 +286,8 @@
   </div>
 </div>
 
-<script src="parsers.js?v=261112a"></script>
-<script src="render.js?v=261112a"></script>
-<script src="app.js?v=261112a"></script>
+<script src="parsers.js?v=261112b"></script>
+<script src="render.js?v=261112b"></script>
+<script src="app.js?v=261112b"></script>
 </body>
 </html>

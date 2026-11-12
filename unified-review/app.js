@@ -2014,6 +2014,34 @@ $('clearErrors').addEventListener('click', () => {
   if(lbOn()){ renderSide(); drawLightbox(); }
 });
 
+/* ========================= 페이지 이탈 방지 ========================= */
+/* 맥 트랙패드에서 두 손가락으로 가로로 쓸면 브라우저가 '뒤로 가기'를 실행한다.
+   가로 휠 입력을 받을(그 방향으로 더 스크롤할 수 있는) 영역이 없으면 입력 자체를 취소한다. */
+function canScrollX(el, dx){
+  for(; el && el.nodeType === 1; el = el.parentElement){
+    if(el.scrollWidth <= el.clientWidth + 1) continue;
+    if(el !== document.scrollingElement){
+      const ox = getComputedStyle(el).overflowX;
+      if(ox !== 'auto' && ox !== 'scroll') continue;
+    }
+    if(dx < 0 ? el.scrollLeft > 0 : el.scrollLeft + el.clientWidth < el.scrollWidth - 1) return true;
+  }
+  return false;
+}
+window.addEventListener('wheel', e => {
+  if(e.ctrlKey) return;                                   // 핀치 확대/축소는 그대로
+  if(Math.abs(e.deltaX) <= Math.abs(e.deltaY)) return;    // 세로 스크롤은 그대로
+  if(!canScrollX(e.target, e.deltaX)) e.preventDefault();
+}, {passive:false});
+/* 그래도 페이지를 벗어나려 하면(뒤로 가기·새로고침·탭 닫기) 브라우저 확인 창을 띄운다.
+   열어 둔 폴더와 저장하지 않은 수정은 페이지를 떠나면 사라지기 때문. */
+function hasOpenWork(){ return S.images.size > 0 || S.shapes.size > 0; }
+window.addEventListener('beforeunload', e => {
+  if(!hasOpenWork()) return;
+  e.preventDefault();
+  e.returnValue = '';
+});
+
 /* ========================= 초기화 ========================= */
 S.errors = loadErrors();
 S.seen = loadSeen();
