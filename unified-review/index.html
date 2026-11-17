@@ -4,14 +4,14 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>통합 어노테이션 검수 툴</title>
-<link rel="stylesheet" href="style.css?v=261112b">
+<link rel="stylesheet" href="style.css?v=261117a">
 </head>
 <body>
 
 <header>
   <!-- 1행: 데이터 열기 + 현재 상태 -->
   <div class="row">
-    <h1>통합 어노테이션 검수 툴<span class="sub" id="build" title="빌드 버전 — 최신인지 확인용">261112b</span></h1>
+    <h1>통합 어노테이션 검수 툴<span class="sub" id="build" title="빌드 버전 — 최신인지 확인용">261117a</span></h1>
 
     <label class="file btn primary" title="검수할 이미지가 든 폴더"><span>📁 이미지 폴더</span>
       <input type="file" id="imgIn" webkitdirectory directory multiple></label>
@@ -180,12 +180,12 @@
   <div id="lbmain">
     <button class="nav prev" title="이전 (←)">‹</button>
     <button class="nav next" title="다음 (→)">›</button>
-    <div id="lbstage"><canvas id="lbcv"></canvas><canvas id="loupe"></canvas><div id="guidebox"></div></div>
+    <div id="lbstage"><canvas id="lbcv"></canvas><canvas id="loupe"></canvas><div id="guidebox"></div><div id="drawbox"></div></div>
     <div id="lbcap"></div>
     <div id="editHint" hidden>✏️ <b>수정 모드</b> — 객체 클릭 후 <b>흰 점을 끌어</b> 좌표 수정 · 도형 안쪽을 끌면 <b>전체 이동</b> ·
       변 <b>더블클릭</b> 꼭짓점 추가 · <kbd>Shift</kbd>+점 클릭 삭제 · 되돌리기 <kbd>⌘/Ctrl</kbd>+<kbd>Z</kbd> ·
       저장은 <b>⬇ 내보내기 → 수정 라벨 저장</b></div>
-    <div id="lbhint">객체 클릭 → 선택 · 빈 곳 <b>더블클릭</b> → 누락 지점 표시 · <b>마우스를 올리면 돋보기</b>(끄기 <kbd>Z</kbd>) · 배율 <kbd>+</kbd><kbd>-</kbd> ·
+    <div id="lbhint">객체 클릭 → 선택 · <b>끌어서 박스</b> → 누락 객체 표시 (더블클릭은 지점만) · <b>마우스를 올리면 돋보기</b>(끄기 <kbd>Z</kbd>) · 배율 <kbd>+</kbd><kbd>-</kbd> ·
       표시 토글 <kbd>H</kbd> · 라벨 영역만 <kbd>A</kbd> · 실제 크기 <kbd>0</kbd> · 커서 박스 <kbd>G</kbd> · 이동 <kbd>←</kbd><kbd>→</kbd> 또는 <kbd>D</kbd><kbd>F</kbd> · 다음 객체 <kbd>Tab</kbd></div>
   </div>
   <div id="side"></div>
@@ -228,7 +228,10 @@
       <div class="st-h">3. 검수</div>
       이미지를 클릭해 확대한 뒤 <b>객체를 클릭</b>하면 오른쪽 패널에서
       <b>오류 종류</b>를 고르고 <b>메모</b>를 남길 수 있습니다.
-      객체가 없는 곳을 <b>더블클릭</b>하면 그 좌표에 '객체 누락' 지점을 찍습니다.<br>
+      <b>누락된 객체</b>는 그 자리를 <b>마우스로 끌어 박스</b>를 그리면 'Missing object' 오류로 바로 기록됩니다.
+      그린 뒤 오른쪽 패널에서 정답 클래스와 메모를 넣을 수 있고, 박스를 클릭하면 다시 선택됩니다.
+      잘못 그렸으면 선택한 상태에서 <kbd>Delete</kbd>(또는 Delete this error)로 지우고 다시 그리세요. 그리는 도중 <kbd>Esc</kbd>는 취소.
+      박스 좌표(픽셀)는 오류 CSV·PPTX에 함께 나갑니다. 위치만 찍으려면 빈 곳을 <b>더블클릭</b>하세요.<br>
       <b>✎ 클래스 수정</b>은 좌표·형상은 그대로 두고 클래스만 바꿉니다. <b>🗑 객체 삭제</b>도 가능합니다.
       수정한 내용은 <b>💾 수정 라벨 저장</b>으로 원본과 같은 포맷으로 내보냅니다
       (YOLO·VOC·LabelMe는 ZIP, COCO는 JSON 한 개).
@@ -245,7 +248,7 @@
       클래스가 많으면 접혀 있고 <b>+N개 더</b>로 펼칩니다.<br>
       <b>👁 표시</b> 안의 설정(카드 크기·선 굵기·라벨 크기·채우기·돋보기 등)은 브라우저에 기억되어 다음에 열어도 유지됩니다.
       <div class="st-h">버전</div>
-      현재 빌드 <b>261112b</b>. 기능이 예전 그대로라면 브라우저가 이전 파일을 캐시하고 있는 것이니
+      현재 빌드 <b>261117a</b>. 기능이 예전 그대로라면 브라우저가 이전 파일을 캐시하고 있는 것이니
       <kbd>⌘</kbd><kbd>⇧</kbd><kbd>R</kbd>(윈도우는 <kbd>Ctrl</kbd><kbd>F5</kbd>)로 강력 새로고침 하세요.
       <div class="st-h">수정 모드 (좌표 고치기)</div>
       상단 <b>✏️ 수정 모드</b>를 한 번 켜 두면 <b>모든 이미지</b>에서 좌표를 고칠 수 있습니다(이미지마다 다시 켤 필요 없음).
@@ -286,8 +289,8 @@
   </div>
 </div>
 
-<script src="parsers.js?v=261112b"></script>
-<script src="render.js?v=261112b"></script>
-<script src="app.js?v=261112b"></script>
+<script src="parsers.js?v=261117a"></script>
+<script src="render.js?v=261117a"></script>
+<script src="app.js?v=261117a"></script>
 </body>
 </html>

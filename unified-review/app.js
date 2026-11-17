@@ -876,7 +876,7 @@ function renderSide(){
   html += `</div>`;
 
   if(!sel){
-    html += `<div class="ep-hint ep-div">객체를 클릭해 선택하거나, 빈 곳을 <b>더블클릭</b>해 누락된 객체 위치를 표시한 뒤 오류 종류를 고르세요.<br>(오류 종류·메모는 영문으로 기록되어 리포트에 그대로 나갑니다.)</div>`;
+    html += `<div class="ep-hint ep-div">객체를 클릭해 선택한 뒤 오류 종류를 고르세요. 누락된 객체는 그 자리를 <b>끌어서 박스</b>로 표시합니다 (빈 곳 <b>더블클릭</b>은 지점만 표시).<br>(오류 종류·메모는 영문으로 기록되어 리포트에 그대로 나갑니다.)</div>`;
   } else {
     let selLabel;
     if(sel.mode === 'shape'){
@@ -885,7 +885,12 @@ function renderSide(){
                  (sh.kind === 'polygon' || sh.kind === 'polyline' ? ` · 점 ${sh.pts.length}개` : '');
       const at = Object.entries(sh.attrs || {});
       if(at.length) selLabel += `<br><span class="muted">${at.map(([k,v]) => esc(k+'='+v)).join(' · ')}</span>`;
-    } else selLabel = `Point (${Math.round(sel.x*100)}%, ${Math.round(sel.y*100)}%)`;
+    } else {
+      const ce = curErr();
+      selLabel = isMissBox(ce)
+        ? `Missing box (${Math.round(sel.x*100)}%, ${Math.round(sel.y*100)}%)` + (ce.px ? ` · ${ce.px[2]-ce.px[0]}×${ce.px[3]-ce.px[1]} px` : '')
+        : `Point (${Math.round(sel.x*100)}%, ${Math.round(sel.y*100)}%)`;
+    }
     html += `<div class="ep-sel ep-div">Selected: ${selLabel}</div>`;
 
     if(sel.mode === 'shape'){
@@ -921,7 +926,7 @@ function renderSide(){
   }
   if(arr.length){
     html += `<div class="ep-list"><div class="ep-corr-label muted">Errors in this image (${arr.length})</div>` + arr.map((x, n) => {
-      const loc = x.kind === 'shape' ? `#${x.i+1}` : 'point';
+      const loc = x.kind === 'shape' ? `#${x.i+1}` : (isMissBox(x) ? 'box' : 'point');
       let corr = '';
       if(needsClass(x.type) && x.correct != null){
         const c = `${x.correct}: ${esc(CLS.nameOf(x.correct))}`;
@@ -1183,6 +1188,14 @@ function drawLoupe(){
   g.clearRect(0, 0, LOUPE_SIZE, LOUPE_SIZE);
   g.imageSmoothingEnabled = false;
   g.drawImage(cv, sx - src/2, sy - src/2, src, src, 0, 0, LOUPE_SIZE, LOUPE_SIZE);
+  if(missDraw && missDraw.moved && S.lbDim){       // 그리는 중인 누락 박스 (돋보기에 가려지지 않게)
+    const vp = S.lbDim.vp, m = missDraw;
+    const lx = v => (v - vp.x - (sx - src/2)) * loupeZoom, ly = v => (v - vp.y - (sy - src/2)) * loupeZoom;
+    const bx = lx(Math.min(m.x0, m.x1)), by = ly(Math.min(m.y0, m.y1));
+    const bw = Math.abs(m.x1 - m.x0) * loupeZoom, bh = Math.abs(m.y1 - m.y0) * loupeZoom;
+    g.fillStyle = 'rgba(255,45,45,.14)'; g.fillRect(bx, by, bw, bh);
+    g.strokeStyle = '#ff2d2d'; g.lineWidth = 2; g.strokeRect(bx, by, bw, bh);
+  }
   if(cursorBox){
     /* 돋보기 안에서도 같은 크기(이미지 픽셀 × 배율)로 그려 아주 작은 객체를 판단 */
     const gw = cursorW * loupeZoom, gh = cursorH * loupeZoom;
@@ -1216,6 +1229,75 @@ $('loupeOn').addEventListener('change', e => { setLoupe(e.target.checked); saveS
 $('loupeZoom').addEventListener('input', e => { setZoom(+e.target.value); saveSettings(); });
 let suppressClick = false;
 const DRAG_EPS = 2;                       // 이만큼 움직여야 '끌기'로 본다 (클릭 선택과 구분)
+/* 끌기가 끝난 직후의 click은 버린다. 캔버스 밖에서 손을 떼면 click이 바깥 요소(#lbmain 등)에서
+   발생해 확대 화면이 닫히므로, 캔버스가 아니라 창 전체에서 먼저 가로챈다. */
+window.addEventListener('click', e => {
+  if(!suppressClick) return;
+  suppressClick = false; e.stopPropagation(); e.preventDefault();
+}, true);
+
+/* ---- 누락 박스 그리기: 객체가 빠진 자리를 끌어서 박스로 표시 ---- */
+let missDraw = null;                      // {base, cx, cy, x0, y0, x1, y1, moved} (x,y = 이미지 픽셀)
+const MISS_EPS = 4;                       // 화면에서 이만큼 끌어야 박스 그리기로 본다
+const MISS_MIN = 3;                       // 이미지 픽셀로 이보다 작은 박스는 버린다
+function startMissDraw(e, base, p){
+  missDraw = {base, cx:e.clientX, cy:e.clientY, x0:p.x, y0:p.y, x1:p.x, y1:p.y, moved:false};
+  const a = document.activeElement; if(a && a !== document.body && a.blur) a.blur();
+  e.preventDefault();                     // 끄는 동안 글자가 선택되지 않게
+}
+function cancelMissDraw(){ missDraw = null; updateDrawBox(); if(loupeEnabled) drawLoupe(); }
+/* 그리는 중인 박스는 캔버스를 다시 그리지 않고 DOM 상자 하나만 움직인다 (큰 이미지에서도 가볍게) */
+function updateDrawBox(){
+  const db = $('drawbox'); if(!db) return;
+  const m = missDraw, d = S.lbDim;
+  if(!m || !m.moved || !d){ db.classList.remove('on'); return; }
+  const cv = $('lbcv'), r = cv.getBoundingClientRect(), st = $('lbstage'), sr = st.getBoundingClientRect();
+  const sx = r.width / d.vp.w, sy = r.height / d.vp.h;
+  const x = Math.min(m.x0, m.x1), y = Math.min(m.y0, m.y1), w = Math.abs(m.x1 - m.x0), h = Math.abs(m.y1 - m.y0);
+  db.style.left = (r.left - sr.left + st.scrollLeft + (x - d.vp.x)*sx) + 'px';
+  db.style.top  = (r.top  - sr.top  + st.scrollTop  + (y - d.vp.y)*sy) + 'px';
+  db.style.width = (w*sx) + 'px'; db.style.height = (h*sy) + 'px';
+  db.dataset.size = `${Math.round(w)}×${Math.round(h)}px`;
+  db.classList.add('on');
+}
+function finishMissDraw(){
+  const m = missDraw; missDraw = null; updateDrawBox();
+  if(!m || !m.moved) return;
+  suppressClick = true;
+  const it = S.items[S.lbIdx], d = S.lbDim;
+  if(!lbOn() || !it || it.base !== m.base || !d) return;
+  const x = Math.min(m.x0, m.x1), y = Math.min(m.y0, m.y1), w = Math.abs(m.x1 - m.x0), h = Math.abs(m.y1 - m.y0);
+  if(w < MISS_MIN || h < MISS_MIN) return;
+  const e = {kind:'point', x:(x + w/2)/d.W, y:(y + h/2)/d.H, w:w/d.W, h:h/d.H,
+             px:[Math.round(x), Math.round(y), Math.round(x + w), Math.round(y + h)],
+             type:'Missing object', note:''};
+  ensureArr(m.base).push(e);
+  S.selBase = m.base; S.sel = {mode:'point', x:e.x, y:e.y};
+  saveErrors(); renderSide(); drawLightbox();
+}
+/* 커서 아래의 누락 박스 (겹치면 가장 작은 것) */
+function missBoxAt(base, x, y, W, H){
+  let best = null, ba = Infinity;
+  for(const e of errsOf(base)){
+    if(!isMissBox(e)) continue;
+    const r = missRect(e, W, H);
+    if(x < r.x || y < r.y || x > r.x + r.w || y > r.y + r.h) continue;
+    if(r.w*r.h < ba){ ba = r.w*r.h; best = e; }
+  }
+  return best;
+}
+/* 캔버스 밖으로 나가도 계속 따라오도록 창 전체에서 받는다. 캡처 단계 = 돋보기를 다시 그리기 전에 좌표 갱신 */
+window.addEventListener('mousemove', e => {
+  const m = missDraw; if(!m) return;
+  if(!m.moved){
+    if(Math.abs(e.clientX - m.cx) < MISS_EPS && Math.abs(e.clientY - m.cy) < MISS_EPS) return;
+    m.moved = true;
+  }
+  const p = lbPoint(e), vp = (S.lbDim && S.lbDim.vp) || {x:0, y:0, w:p.W, h:p.H};
+  m.x1 = Math.max(vp.x, Math.min(vp.x + vp.w, p.x));
+  m.y1 = Math.max(vp.y, Math.min(vp.y + vp.h, p.y));
+  updateDrawBox();
+}, true);
 $('lbcv').addEventListener('mousemove', e => {
   lastMouse = {x:e.clientX, y:e.clientY};
   if(editDrag){
@@ -1248,10 +1330,14 @@ $('lbcv').addEventListener('mousemove', e => {
   if(cursorBox) updateGuide();
 });
 window.addEventListener('mouseup', () => {
-  if(!editDrag) return;
-  if(editDrag.moved){ markEdited(editDrag.base); suppressClick = true; }
-  editDrag = null;
-  if(lbOn()) drawLightbox();
+  if(missDraw) finishMissDraw();
+  if(editDrag){
+    if(editDrag.moved){ markEdited(editDrag.base); suppressClick = true; }
+    editDrag = null;
+    if(lbOn()) drawLightbox();
+  }
+  /* click이 아예 오지 않는 경우(창 밖에서 손을 뗌)에 다음 클릭이 먹히지 않도록 */
+  if(suppressClick) setTimeout(() => { suppressClick = false; }, 0);
 });
 $('lbcv').addEventListener('mouseleave', () => { lastMouse = null; hideLoupe(); updateGuide(); });
 /* 캔버스 위 좌표 → 원본 이미지 픽셀 좌표 (잘라 보기 상태를 반영) */
@@ -1263,11 +1349,12 @@ function lbPoint(e){
   return {x: vp.x + inX*vp.w, y: vp.y + inY*vp.h, W:d.W, H:d.H, inside: inX >= 0 && inY >= 0 && inX <= 1 && inY <= 1};
 }
 $('lbcv').addEventListener('mousedown', e => {
-  if(!editMode || e.button !== 0) return;
+  if(e.button !== 0) return;
   const it = S.items[S.lbIdx]; if(!it) return;
   const p = lbPoint(e); if(!p.inside) return;
-  const pick = editPick(p.x, p.y);
-  if(!pick) return;
+  /* 수정 모드에서 도형·손잡이를 잡았으면 좌표 수정, 그 밖에는 누락 박스 그리기 */
+  const pick = editMode ? editPick(p.x, p.y) : null;
+  if(!pick){ startMissDraw(e, it.base, p); return; }
   if(e.shiftKey && pick.handle){          // Shift+클릭 = 꼭짓점 삭제
     const sh = shapesOf(it.base)[pick.shape];
     pushUndo(it.base, pick.shape);
@@ -1287,7 +1374,17 @@ $('lbcv').addEventListener('click', e => {
   if(suppressClick){ suppressClick = false; return; }
   const it = S.items[S.lbIdx]; if(!it) return;
   const p = lbPoint(e); if(!p.inside) return;
-  const i = hitTest(shapesOf(it.base), p.x, p.y, p.W, p.H);
+  const shapes = shapesOf(it.base);
+  const i = hitTest(shapes, p.x, p.y, p.W, p.H);
+  /* 누락 박스와 객체가 겹치면 더 작은 쪽을 고른다 (수정 모드에서는 객체 우선) */
+  const mb = missBoxAt(it.base, p.x, p.y, p.W, p.H);
+  if(mb){
+    const pickBox = i < 0 || (!editMode && mb.w*p.W*mb.h*p.H < shapeArea(shapes[i], p.W, p.H));
+    if(pickBox){
+      S.selBase = it.base; S.sel = {mode:'point', x:mb.x, y:mb.y};
+      renderSide(); drawLightbox(); return;
+    }
+  }
   if(i >= 0) selectShape(it.base, i);
 });
 $('lbcv').addEventListener('dblclick', e => {
@@ -1303,6 +1400,7 @@ $('lbcv').addEventListener('dblclick', e => {
     }
     return;
   }
+  if(missBoxAt(it.base, p.x, p.y, p.W, p.H)) return;   // 누락 박스 안에서는 지점을 새로 찍지 않는다
   selectPointAt(it.base, p.x / p.W, p.y / p.H);
 });
 $('lb').querySelector('.close').onclick = closeLightbox;
@@ -1315,6 +1413,7 @@ function redrawAll(){ renderPage(); if(lbOn()) drawLightbox(); }
 document.addEventListener('keydown', e => {
   const t = e.target;
   if(e.key === 'Escape' && document.querySelector('.menu.open')){ closeMenus(); e.preventDefault(); return; }
+  if(e.key === 'Escape' && missDraw){ cancelMissDraw(); e.preventDefault(); return; }   // 그리던 박스 취소
   if((e.metaKey || e.ctrlKey) && e.code === 'KeyZ'){        // 좌표 수정 되돌리기
     if(editUndo.length){ undoEdit(); e.preventDefault(); }
     return;
@@ -1528,7 +1627,10 @@ function exportCsv(){
       const sh = e.kind === 'shape' ? shapes[e.i] : null;
       rows.push([
         name,
-        e.kind === 'shape' ? `#${e.i+1}` : `point ${Math.round(e.x*1000)/10}%,${Math.round(e.y*1000)/10}%`,
+        e.kind === 'shape' ? `#${e.i+1}`
+          : (isMissBox(e) && e.px) ? `box ${e.px.join(',')} px (x1,y1,x2,y2)`
+          : isMissBox(e) ? `box ${Math.round(e.x*1000)/10}%,${Math.round(e.y*1000)/10}% size ${Math.round(e.w*1000)/10}%x${Math.round(e.h*1000)/10}%`
+          : `point ${Math.round(e.x*1000)/10}%,${Math.round(e.y*1000)/10}%`,
         sh ? KIND_EN[sh.kind] : '',
         sh ? `${sh.cls}: ${CLS.nameOf(sh.cls)}` : '',
         e.type || '',
@@ -1709,7 +1811,10 @@ function pptxSlide(pics, name, errList, shapes, meta){
     /* 위치 · 도형 종류 */
     const loc = e.kind === 'shape'
       ? `object #${e.i+1}${sh ? ' · ' + KIND_EN[sh.kind] : ''}`
-      : `missing at (${Math.round(e.x*100)}%, ${Math.round(e.y*100)}%)`;
+      : (isMissBox(e)
+          ? (e.px ? `missing box (${e.px[0]}, ${e.px[1]}) – (${e.px[2]}, ${e.px[3]}) px`
+                  : `missing box at (${Math.round(e.x*100)}%, ${Math.round(e.y*100)}%)`)
+          : `missing at (${Math.round(e.x*100)}%, ${Math.round(e.y*100)}%)`);
     paras += ppPara(ppRun(loc, {sz:sz(1050), color:PP.gray}), {marL:IND, spcBef:120});
     /* 클래스: 현재 → 정답 */
     if(sh || (needsClass(e.type) && e.correct != null)){

@@ -242,6 +242,13 @@ header h1 .sub{background:var(--panel2);border:1px solid var(--border);border-ra
 #pager .pg-jump input:focus{outline:none;border-color:var(--accent)}
 #pager .pg-go{padding:5px 10px;font-size:12px}
 
+/* ===== 그리는 중인 누락 박스 ===== */
+#drawbox{position:absolute;pointer-events:none;display:none;box-sizing:border-box;z-index:3;
+  border:2px solid #ff2d2d;background:rgba(255,45,45,.14)}
+#drawbox.on{display:block}
+#drawbox::after{content:attr(data-size);position:absolute;left:0;top:100%;transform:translateY(4px);
+  white-space:nowrap;font-size:10.5px;color:#fff;background:rgba(255,45,45,.92);
+  padding:1px 5px;border-radius:5px;font-variant-numeric:tabular-nums}
 /* ===== 커서 가이드 박스 (지정 픽셀 크기) ===== */
 #guidebox{position:absolute;pointer-events:none;display:none;box-sizing:border-box;z-index:3;
   border:1px solid #ff2fd0;outline:1px solid rgba(255,255,255,.75);outline-offset:0}

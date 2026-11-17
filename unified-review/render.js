@@ -71,6 +71,11 @@ function shapeRect(sh, W, H){
 function shapeArea(sh, W, H){ const r = shapeRect(sh, W, H); return Math.max(1, r.w*r.h); }
 const visibleShape = sh => !VIEW.classOff.has(sh.cls) && !VIEW.kindOff.has(sh.kind);
 
+/* 누락 박스 — 검수자가 끌어서 그린 '여기 객체가 빠졌다' 표시.
+   오류 기록은 point와 같고(x,y = 중심), w,h(이미지 대비 비율)가 더 붙는다. */
+const isMissBox = e => !!e && e.kind === 'point' && e.w > 0 && e.h > 0;
+function missRect(e, W, H){ return {x:(e.x - e.w/2)*W, y:(e.y - e.h/2)*H, w:e.w*W, h:e.h*H}; }
+
 /* 보이는 도형 + 오류 지점을 모두 감싸는 영역 (여백 포함). 없으면 null → 전체 이미지 */
 function annBounds(shapes, errors, W, H){
   let minx = Infinity, miny = Infinity, maxx = -Infinity, maxy = -Infinity, any = false;
@@ -83,7 +88,8 @@ function annBounds(shapes, errors, W, H){
     add(r.x, r.y, r.w, r.h);
   }
   for(const e of (errors || []))            // 누락 지점 표시도 잘리지 않게 포함
-    if(e.kind === 'point') add(e.x*W, e.y*H, 0, 0);
+    if(isMissBox(e)){ const r = missRect(e, W, H); add(r.x, r.y, r.w, r.h); }
+    else if(e.kind === 'point') add(e.x*W, e.y*H, 0, 0);
   if(!any) return null;
   let w = maxx - minx, h = maxy - miny;
   const pad = Math.max(16, Math.min(W, H)*0.02, Math.max(w, h)*0.14);
@@ -155,6 +161,21 @@ function drawErrBadge(ctx, r, num, vp){
   ctx.lineWidth = Math.max(2, VIEW.lineW + u); ctx.strokeStyle = '#ff2d2d';
   ctx.strokeRect(x0, y0, w, h);
   ctx.setLineDash([]);
+  drawNumBadge(ctx, x0, y0, w, num, vp, u);
+  ctx.restore();
+}
+/* 누락 박스: 실선 빨강 + 옅은 채움 (기존 객체의 오류는 점선이라 구분된다) */
+function drawMissBox(ctx, r, num, vp){
+  const u = Math.max(2, Math.min(vp.w, vp.h)/300);
+  ctx.save();
+  ctx.fillStyle = 'rgba(255,45,45,.14)'; ctx.fillRect(r.x, r.y, r.w, r.h);
+  ctx.lineWidth = Math.max(2, VIEW.lineW + u*0.5); ctx.strokeStyle = '#ff2d2d';
+  ctx.strokeRect(r.x, r.y, r.w, r.h);
+  drawNumBadge(ctx, r.x, r.y, r.w, num, vp, u);
+  ctx.restore();
+}
+function drawNumBadge(ctx, x0, y0, w, num, vp, u){
+  ctx.save();
   const rad = Math.max(11, Math.min(vp.w, vp.h)/40);
   /* 번호 배지는 오른쪽 위 바깥에 — 왼쪽 위는 클래스 이름 칩 자리라 겹친다 */
   let bx = Math.min(Math.max(x0 + w + rad*0.2, vp.x + rad), vp.x + vp.w - rad);
@@ -269,7 +290,8 @@ function drawScene(canvas, img, shapes, opts){
     if(e.kind === 'shape'){
       const sh = shapes[e.i]; if(!sh || !visibleShape(sh)) return;
       drawErrBadge(ctx, shapeRect(sh, W, H), n+1, vp);
-    } else drawPointErr(ctx, e.x*W, e.y*H, n+1, vp);
+    } else if(isMissBox(e)) drawMissBox(ctx, missRect(e, W, H), n+1, vp);
+    else drawPointErr(ctx, e.x*W, e.y*H, n+1, vp);
   });
   /* 6) 선택 강조 */
   const sel = opts.sel;
@@ -280,7 +302,11 @@ function drawScene(canvas, img, shapes, opts){
       ctx.save(); ctx.strokeStyle = '#ffd400'; ctx.lineWidth = Math.max(2, lw + 1);
       pathShape(ctx, sh, W, H); ctx.stroke(); ctx.restore();
       drawVertices(ctx, sh, W, H, '#ffd400', vp);
-    } else if(sel.mode === 'point') drawPointSel(ctx, sel.x*W, sel.y*H, vp);
+    } else if(sel.mode === 'point'){
+      const mb = errs.find(e => isMissBox(e) && e.x === sel.x && e.y === sel.y);
+      if(mb) drawSelHighlight(ctx, missRect(mb, W, H), vp);
+      else drawPointSel(ctx, sel.x*W, sel.y*H, vp);
+    }
   }
   ctx.setTransform(1,0,0,1,0,0);   // 이후 이 캔버스에 덧그리는 코드(배너 등)를 위해 원상복구
   return { W, H, vp };
