@@ -91,6 +91,13 @@ body { background: var(--bg); color: var(--ink); font-family: 'Segoe UI', sans-s
 .vin-char:hover { background: var(--blue-2); border-color: var(--deep-sage); }
 .vin-char.selected { background: var(--deep-blue); color: #fff; border-color: var(--ink); }
 .vin-char.flagged { background: var(--deep-terra); color: #fff; border-color: var(--ink); }
+.vin-char.empty:not(.selected) { border-style: dashed; border-color: var(--deep-terra); color: var(--deep-terra); }
+.vin-char.misplaced { box-shadow: 0 0 0 2px var(--deep-gold); }
+/* JSON 순서 표시 + 정렬 버튼 (VIN 스트립 오른쪽 끝) */
+.order-tail { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+.order-status { font-size: 11px; color: var(--deep-sage); white-space: nowrap; }
+.order-status.off { color: var(--deep-terra); font-weight: bold; }
+.order-tail .btn { font-size: 11px; padding: 4px 10px; }
 
 /* 하단 */
 .bottom-bar { display: flex; align-items: center; gap: 10px; padding: 6px 12px; background: var(--white); border-top: 1px solid var(--border); flex-shrink: 0; }
@@ -136,6 +143,7 @@ body { background: var(--bg); color: var(--ink); font-family: 'Segoe UI', sans-s
             <span class="info" id="boxInfo">이미지 폴더와 JSON을 로드하세요</span>
             <button class="btn btn-toggle active" id="btnViewMode" onclick="toggleViewMode()">전체 박스</button>
             <button class="btn btn-toggle active" id="btnFitBoxes" onclick="toggleFitBoxes()">&#128269; 박스영역</button>
+            <button class="btn btn-toggle" id="btnAddBox" disabled onclick="toggleAddMode()" title="캔버스에서 끌어 새 바운딩 박스를 그립니다 (단축키 N, Esc 취소)">&#65291; 박스 추가 (N)</button>
             <label style="font-size:12px;color:var(--muted);">새 라벨:</label>
             <input type="text" class="label-in" id="labelInput" maxlength="1" disabled>
             <button class="btn btn-primary" id="btnApply" disabled onclick="applyLabel()">적용</button>
@@ -152,7 +160,7 @@ body { background: var(--bg); color: var(--ink); font-family: 'Segoe UI', sans-s
             <label>xmax:</label><input type="number" id="coordXmax" disabled>
             <label>ymax:</label><input type="number" id="coordYmax" disabled>
             <button class="btn" id="btnCoordApply" disabled onclick="applyCoords()" style="font-size:11px;padding:3px 10px;">좌표 적용</button>
-            <span class="hint">박스를 클릭한 뒤 &middot; 모서리/변 핸들을 끌어 크기 조절 &middot; 안쪽을 끌어 이동 &middot; Shift+방향키 미세 조정</span>
+            <span class="hint">박스를 클릭한 뒤 &middot; 모서리/변 핸들을 끌어 크기 조절 &middot; 안쪽을 끌어 이동 &middot; Shift+방향키 미세 조정 &middot; N: 새 박스 그리기</span>
         </div>
         <div class="vin-strip" id="vinStrip"></div>
     </div>
@@ -165,13 +173,16 @@ body { background: var(--bg); color: var(--ink); font-family: 'Segoe UI', sans-s
     <button class="btn" onclick="clearDraft(true)" title="브라우저에 보관된 임시 저장 내역을 지웁니다" style="font-size:11px;">&#128465; 임시저장 지우기</button>
     <button class="btn btn-save" onclick="saveJson()">&#128190; 교정 JSON 저장 (Ctrl+S)</button>
     <button class="btn" onclick="undo()">&#8617; 되돌리기 (Ctrl+Z)</button>
+    <button class="btn" onclick="sortAllFrames()" title="JSON 안의 박스 순서가 왼쪽→오른쪽이 아닌 모든 프레임을 한 번에 정렬합니다">&#8646; 전체 좌&rarr;우 정렬</button>
     <button class="btn btn-csv" onclick="exportCsv()">&#128229; 문제 dataID CSV 추출</button>
 </div>
 
 <script>
 // ── 상태 ──────────────────────────────────────────────────
-// entry: {dataID, filename, imageFile, record, nameKey, boxes[], dirty, frameFlag, frameReason, hasRecord, hasImage}
-// box:   {objectID, srcData, xmin, ymin, xmax, ymax, angle, label, modified, flagged, flagReason}
+// entry: {dataID, filename, imageFile, record, nameKey, boxes[], dirty, frameFlag, frameReason, hasRecord, hasImage,
+//         orderOff(JSON 순서가 좌→우가 아님), orderChanged(이 도구에서 순서를 바꿈)}
+// box:   {objectID, srcData, xmin, ymin, xmax, ymax, angle, label, modified, added, flagged, flagReason}
+// 불변식: entry.boxes[i].srcData === record[nameKey].data[i]  (화면 순서 = JSON 순서)
 let entries = [];
 let currentIndex = -1;
 let selectedBox = null;
@@ -192,6 +203,11 @@ let frozenRoi = null;    // 끌는 동안 표시 영역(ROI) 고정 — 화면�
 let suppressClick = false;
 const HANDLE_PX = 7;     // 핸들 히트 반경(화면 px)
 const DRAG_EPS = 2;      // 이만큼 움직여야 '끌기'로 판정 (클릭 선택과 구분)
+
+// 박스 추가 (끌어서 새 박스 그리기)
+let addMode = false;     // 박스 추가 모드 (N 토글)
+let drawBox = null;      // 그리는 중인 새 박스 {x0,y0,x1,y1} (원본 이미지 px)
+const MIN_NEW_BOX = 3;   // 새 박스 최소 폭/높이(px) — 실수로 찍힌 점 방지
 
 let loadedImages = {};    // { filename: File }
 let loadedRecords = [];   // [ record ]
@@ -275,13 +291,54 @@ function parseBoxes(record, nameKey) {
             angle: num(o.angle),
             label: v.label_symbol != null ? String(v.label_symbol) : '',
             modified: false,
+            added: false,
             flagged: false,
             flagReason: '',
             edge: false,
         });
     });
-    boxes.sort((a, b) => a.xmin - b.xmin);
+    // 정렬하지 않는다 — 화면 순서를 JSON 순서와 똑같이 두어야 순서 어긋남이 보인다.
     return boxes;
+}
+
+// ── JSON 순서 (왼쪽 → 오른쪽) ─────────────────────────────
+// 납품 스크립트는 JSON data 배열 순서대로 글자를 이어 붙이므로 순서가 곧 VIN 문자열이다.
+function computeOrder(entry) {
+    let off = false;
+    for (let i = 1; i < entry.boxes.length; i++) {
+        if (entry.boxes[i].xmin < entry.boxes[i - 1].xmin) { off = true; break; }
+    }
+    entry.orderOff = off;
+}
+
+// entry.boxes 순서를 JSON 원본(data 배열)에 그대로 반영
+function syncDataOrder(entry) {
+    if (!entry.record || !entry.nameKey) return;
+    const node = entry.record[entry.nameKey];
+    if (!node || typeof node !== 'object') return;
+    node.data = entry.boxes.map(b => b.srcData);
+}
+
+function setBoxOrder(entry, boxes) {
+    entry.boxes = boxes;
+    syncDataOrder(entry);
+    computeOrder(entry);
+}
+
+// xmin 오름차순 (같으면 ymin, 그래도 같으면 기존 순서 유지)
+function leftToRight(boxes) {
+    return boxes.map((b, i) => ({ b, i }))
+        .sort((p, q) => (p.b.xmin - q.b.xmin) || (p.b.ymin - q.b.ymin) || (p.i - q.i))
+        .map(p => p.b);
+}
+
+function recomputeDirty(entry) {
+    entry.dirty = !!entry.orderChanged || entry.boxes.some(b => b.modified);
+}
+
+function canEditBoxes(entry) {
+    return !!(entry && entry.hasRecord && entry.nameKey &&
+              entry.record[entry.nameKey] && typeof entry.record[entry.nameKey] === 'object');
 }
 
 // ── entries 재구성 (이미지/JSON 로드 시) ──────────────────
@@ -313,7 +370,9 @@ function rebuildEntries() {
             hasRecord: true,
             hasImage: !!img,
             imgW: null, imgH: null, edgeTouch: false,
+            orderOff: false, orderChanged: false,
         });
+        computeOrder(list[list.length - 1]);
     });
 
     // 레코드 없는 이미지(작업불가) entry
@@ -325,6 +384,7 @@ function rebuildEntries() {
             unableToWork: false, unableReason: '',
             hasRecord: false, hasImage: true,
             imgW: null, imgH: null, edgeTouch: false,
+            orderOff: false, orderChanged: false,
         });
     });
 
@@ -336,6 +396,7 @@ function rebuildEntries() {
     undoStack = [];
     currentIndex = -1;
     selectedBox = null;
+    addMode = false; drawBox = null;
     populateList();
     updateStatusFromEntries();
 
@@ -417,6 +478,7 @@ function entryLabelText(entry) {
     if (entry.unableToWork) prefix += '🚫 ';
     if (entry.frameFlag) prefix += '⚑ ';
     if (entry.edgeTouch) prefix += '🔲 ';
+    if (entry.orderOff) prefix += '⇄ ';
     if (entry.dirty) prefix += '* ';
     const idPart = entry.dataID ? entry.dataID + ' · ' : '';
     return { text: prefix + idPart + entry.filename, flags };
@@ -506,6 +568,7 @@ function selectEntry(idx) {
 
     currentIndex = idx;
     selectedBox = null;
+    setAddMode(false, true);   // 프레임을 넘기면 박스 추가 모드 해제
     const entry = entries[idx];
 
     currentImage = null;
@@ -529,6 +592,7 @@ function selectEntry(idx) {
     document.getElementById('labelInput').disabled = true;
     document.getElementById('btnApply').disabled = true;
     document.getElementById('btnNextBox').disabled = !hasBoxes;
+    document.getElementById('btnAddBox').disabled = !(canEditBoxes(entry) && entry.hasImage);
     document.getElementById('btnFlagBox').disabled = true;
     document.getElementById('btnFlagFrame').disabled = !entry.hasRecord;
     document.getElementById('btnUnable').disabled = !entry.hasRecord;
@@ -543,7 +607,7 @@ function selectEntry(idx) {
     } else if (!entry.hasImage) {
         document.getElementById('boxInfo').textContent = '이미지 없음 — 이미지 폴더를 로드하세요';
     } else if (entry.boxes.length === 0) {
-        document.getElementById('boxInfo').textContent = '어노테이션 없음 (빈 프레임)';
+        document.getElementById('boxInfo').textContent = '어노테이션 없음 (빈 프레임) — N: 박스 추가';
     } else {
         document.getElementById('boxInfo').textContent = '박스를 클릭하여 선택하세요';
     }
@@ -588,8 +652,16 @@ function drawCanvas() {
             minx = Math.min(minx, b.xmin); miny = Math.min(miny, b.ymin);
             maxx = Math.max(maxx, b.xmax); maxy = Math.max(maxy, b.ymax);
         });
-        const padX = Math.max(20, (maxx - minx) * 0.08);
-        const padY = Math.max(20, (maxy - miny) * 0.15);
+        let padX = Math.max(20, (maxx - minx) * 0.08);
+        let padY = Math.max(20, (maxy - miny) * 0.15);
+        if (addMode) {
+            // 박스 추가 모드: 줄 양 끝에 빠진 글자를 그릴 수 있도록 주변을 더 넓게 보여 준다
+            const n = entry0.boxes.length;
+            const avgW = entry0.boxes.reduce((s, b) => s + (b.xmax - b.xmin), 0) / n;
+            const avgH = entry0.boxes.reduce((s, b) => s + (b.ymax - b.ymin), 0) / n;
+            padX = Math.max(padX, avgW * 3);
+            padY = Math.max(padY, avgH);
+        }
         rx0 = Math.max(0, minx - padX);
         ry0 = Math.max(0, miny - padY);
         const rx1 = Math.min(iw, maxx + padX);
@@ -657,15 +729,16 @@ function drawCanvas() {
             ctx.restore();
         }
 
+        const lbl = box.label === '' ? '?' : box.label;   // 라벨 미입력 박스
         ctx.font = 'bold 12px Consolas, monospace';
-        const tm = ctx.measureText(box.label);
+        const tm = ctx.measureText(lbl);
         const tw = tm.width + 6;
         const th = 16;
         const ly = y1 - th > oy ? y1 - th : y1;
         ctx.fillStyle = color;
         ctx.fillRect(x1, ly, tw, th);
         ctx.fillStyle = textColorFor(color);
-        ctx.fillText(box.label, x1 + 3, ly + 12);
+        ctx.fillText(lbl, x1 + 3, ly + 12);
 
         ctx.fillStyle = color;
         ctx.font = 'bold 10px Consolas';
@@ -687,6 +760,34 @@ function drawCanvas() {
             ctx.fill();
             ctx.stroke();
         });
+    }
+
+    // 그리는 중인 새 박스 미리보기
+    if (drawBox) {
+        const ax = ox + (Math.min(drawBox.x0, drawBox.x1) - rx0) * scale;
+        const ay = oy + (Math.min(drawBox.y0, drawBox.y1) - ry0) * scale;
+        const aw = Math.abs(drawBox.x1 - drawBox.x0) * scale;
+        const ah = Math.abs(drawBox.y1 - drawBox.y0) * scale;
+        ctx.save();
+        ctx.fillStyle = 'rgba(255, 212, 0, 0.18)';
+        ctx.fillRect(ax, ay, aw, ah);
+        ctx.setLineDash([5, 3]);
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = '#ffd400';
+        ctx.strokeRect(ax, ay, aw, ah);
+        ctx.restore();
+    }
+
+    // 박스 추가 모드 안내
+    if (addMode) {
+        const t = '＋ 박스 추가 — 끌어서 새 박스를 그리세요 (Esc 취소)';
+        ctx.font = 'bold 13px "Malgun Gothic", sans-serif';
+        ctx.textAlign = 'left';
+        const tw2 = ctx.measureText(t).width + 16;
+        ctx.fillStyle = 'rgba(18, 28, 46, 0.88)';
+        ctx.fillRect(8, 8, tw2, 24);
+        ctx.fillStyle = '#ffd400';
+        ctx.fillText(t, 16, 25);
     }
 
     // 프레임 문제 배너
@@ -808,9 +909,10 @@ function commitBoxCoords(entryIdx, boxIdx, oldCoords) {
     entry.dirty = true;
     writeCoordsToSrc(box);
     computeEdges(entry);   // 좌표 변경 → 외곽선 접촉 재판정
+    computeOrder(entry);   // 박스가 이웃을 넘어가면 JSON 순서가 어긋날 수 있다
 
     undoStack.push({
-        type: 'coords', entryIdx, boxIdx,
+        type: 'coords', entryIdx, box,
         oldLabel: box.label, newLabel: box.label,
         oldCoords,
         newCoords: { xmin: box.xmin, ymin: box.ymin, xmax: box.xmax, ymax: box.ymax },
@@ -819,6 +921,7 @@ function commitBoxCoords(entryIdx, boxIdx, oldCoords) {
     updateStatusFromEntries();
     syncCoordInputs(box);
     updateBoxInfo();
+    if (entryIdx === currentIndex) updateVinStrip();
     drawCanvas();
     scheduleDraftSave();
 }
@@ -875,9 +978,20 @@ const canvasEl = document.getElementById('canvas');
 canvasEl.addEventListener('mousedown', (e) => {
     if (e.button !== 0 || currentIndex < 0 || !currentImage) return;
     const entry = entries[currentIndex];
-    if (!entry.hasRecord || !entry.boxes.length) return;
+    if (!entry.hasRecord) return;
     const p = canvasPoint(e);
     if (!p) return;
+
+    // 0) 박스 추가 모드 → 새 박스 그리기 시작 (기존 박스 위에서도 그릴 수 있다)
+    if (addMode) {
+        const c = clampToImage(p);
+        drawBox = { x0: c.x, y0: c.y, x1: c.x, y1: c.y };
+        const canvas = document.getElementById('canvas');
+        frozenRoi = { rx0: canvas._rx0, ry0: canvas._ry0, rw: canvas._rw, rh: canvas._rh };
+        e.preventDefault();
+        return;
+    }
+    if (!entry.boxes.length) return;
 
     // 1) 선택된 박스의 핸들 → 크기 조절
     if (!hideBoxes && selectedBox !== null && entry.boxes[selectedBox]) {
@@ -915,6 +1029,17 @@ canvasEl.addEventListener('mousemove', (e) => {
     const p = canvasPoint(e);
     if (!p) return;
 
+    if (drawBox) {
+        const c = clampToImage(p);
+        drawBox.x1 = c.x; drawBox.y1 = c.y;
+        const r = drawRectOf(drawBox);
+        document.getElementById('boxInfo').textContent =
+            `새 박스 그리는 중 … (${r.xmin},${r.ymin})-(${r.xmax},${r.ymax})  |  ${r.xmax-r.xmin}×${r.ymax-r.ymin}`;
+        drawCanvas();
+        return;
+    }
+    if (addMode) { canvasEl.style.cursor = 'crosshair'; return; }
+
     if (boxDrag) {
         if (!boxDrag.moved) {
             const far = Math.abs(e.clientX - boxDrag.startClient.x) >= DRAG_EPS ||
@@ -951,6 +1076,7 @@ canvasEl.addEventListener('mouseleave', () => {
 });
 
 window.addEventListener('mouseup', () => {
+    if (drawBox) { finishDrawBox(); return; }
     if (!boxDrag) return;
     const d = boxDrag;
     boxDrag = null;
@@ -967,6 +1093,160 @@ window.addEventListener('mouseup', () => {
 canvasEl.addEventListener('click', () => {
     if (suppressClick) suppressClick = false;
 });
+
+// ── 박스 추가 ─────────────────────────────────────────────
+function clampToImage(p) {
+    const w = currentImage ? currentImage.width : Infinity;
+    const h = currentImage ? currentImage.height : Infinity;
+    return { x: Math.max(0, Math.min(p.x, w)), y: Math.max(0, Math.min(p.y, h)) };
+}
+
+function drawRectOf(d) {
+    return {
+        xmin: Math.round(Math.min(d.x0, d.x1)), ymin: Math.round(Math.min(d.y0, d.y1)),
+        xmax: Math.round(Math.max(d.x0, d.x1)), ymax: Math.round(Math.max(d.y0, d.y1)),
+    };
+}
+
+function setAddMode(on, quiet) {
+    const entry = currentIndex >= 0 ? entries[currentIndex] : null;
+    if (on && !(canEditBoxes(entry) && currentImage)) {
+        if (!quiet) document.getElementById('boxInfo').textContent = '이 프레임에는 박스를 추가할 수 없습니다 (JSON 레코드와 이미지가 모두 필요)';
+        on = false;
+    }
+    const changed = addMode !== on;
+    addMode = on;
+    drawBox = null;
+    if (!boxDrag) frozenRoi = null;
+    document.getElementById('btnAddBox').className = 'btn btn-toggle' + (on ? ' active' : '');
+    canvasEl.style.cursor = on ? 'crosshair' : 'default';
+    if (on) {
+        hideBoxes = false;
+        if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    }
+    if (quiet) return;
+    if (on) document.getElementById('boxInfo').textContent = '＋ 박스 추가 모드 — 캔버스에서 끌어 새 박스를 그리세요 (Esc 취소)';
+    else if (changed) { if (selectedBox !== null) updateBoxInfo(); else document.getElementById('boxInfo').textContent = '박스 추가 취소'; }
+    drawCanvas();
+}
+
+function toggleAddMode() { setAddMode(!addMode); }
+
+// 기존 objectID 규칙(…_<번호>)을 따라 다음 번호를 붙인다
+function nextObjectId(entry) {
+    let prefix = `${entry.nameKey}_${entry.dataID}_`;
+    let max = 0;
+    const used = new Set();
+    entry.boxes.forEach(b => {
+        used.add(b.objectID);
+        const m = /^(.*_)(\d+)$/.exec(b.objectID || '');
+        if (m) { prefix = m[1]; max = Math.max(max, parseInt(m[2], 10)); }
+    });
+    let num2 = Math.max(max, entry.boxes.length) + 1;
+    while (used.has(prefix + num2)) num2++;
+    return prefix + num2;
+}
+
+// 새 박스 + JSON 원본 항목 생성 (라벨링 플랫폼에서 직접 그린 박스와 같은 구조)
+function makeBox(entry, c, label, objectID) {
+    const sib = entry.boxes[0];
+    const annotation = (sib && sib.srcData.value && sib.srcData.value.annotation) || 'BOX';
+    const srcData = {
+        objectID,
+        value: { annotation, coords: null, object: null, label_symbol: label, warnings: [] },
+    };
+    const box = {
+        objectID, srcData,
+        xmin: c.xmin, ymin: c.ymin, xmax: c.xmax, ymax: c.ymax,
+        angle: 0, label,
+        modified: true, added: true, flagged: false, flagReason: '', edge: false,
+    };
+    writeCoordsToSrc(box);
+    return box;
+}
+
+function finishDrawBox() {
+    const d = drawBox;
+    drawBox = null;
+    frozenRoi = null;
+    if (currentIndex < 0) { drawCanvas(); return; }
+    const entry = entries[currentIndex];
+    const c = drawRectOf(d);
+    if (c.xmax - c.xmin < MIN_NEW_BOX || c.ymax - c.ymin < MIN_NEW_BOX) {
+        document.getElementById('boxInfo').textContent = '박스가 너무 작습니다 — 다시 끌어서 그려 주세요 (Esc 취소)';
+        drawCanvas();
+        return;   // 추가 모드는 유지
+    }
+
+    const box = makeBox(entry, c, '', nextObjectId(entry));
+    // 왼쪽→오른쪽 자리에 끼워 넣는다 (이미 정렬된 프레임은 정렬 상태 유지)
+    let at = entry.boxes.findIndex(b => b.xmin > box.xmin);
+    if (at < 0) at = entry.boxes.length;
+    entry.boxes.splice(at, 0, box);
+    syncDataOrder(entry);
+    computeEdges(entry);
+    computeOrder(entry);
+    entry.dirty = true;
+    undoStack.push({ type: 'add', entryIdx: currentIndex, box });
+
+    setAddMode(false, true);
+    document.getElementById('btnNextBox').disabled = false;
+    updateListItem(currentIndex);
+    updateStatusFromEntries();
+    selectBox(at);   // 라벨 입력칸으로 포커스 → 글자 입력 후 Enter
+    document.getElementById('boxInfo').textContent =
+        `새 박스 #${at+1} 추가됨 (${c.xmin},${c.ymin})-(${c.xmax},${c.ymax}) — 라벨을 입력하고 Enter`;
+    scheduleDraftSave();
+}
+
+// ── 좌→우 정렬 ────────────────────────────────────────────
+function sortCurrentFrame() {
+    if (currentIndex < 0) return;
+    const entry = entries[currentIndex];
+    if (!canEditBoxes(entry) || !entry.boxes.length) return;
+    if (!entry.orderOff) {
+        document.getElementById('boxInfo').textContent = '이미 왼쪽→오른쪽 순서입니다';
+        return;
+    }
+    const sel = selectedBox !== null ? entry.boxes[selectedBox] : null;
+    undoStack.push({ type: 'sort', items: [{ entryIdx: currentIndex, prevBoxes: entry.boxes.slice(), prevOrderChanged: !!entry.orderChanged }] });
+    setBoxOrder(entry, leftToRight(entry.boxes));
+    entry.orderChanged = true;
+    entry.dirty = true;
+    selectedBox = sel ? entry.boxes.indexOf(sel) : null;
+    updateListItem(currentIndex);
+    updateStatusFromEntries();
+    updateVinStrip();
+    drawCanvas();
+    document.getElementById('boxInfo').textContent = `박스 ${entry.boxes.length}개를 왼쪽→오른쪽 순서로 정렬했습니다 (JSON 순서에 반영)`;
+    scheduleDraftSave();
+}
+
+function sortAllFrames() {
+    const targets = [];
+    entries.forEach((e, i) => { if (canEditBoxes(e) && e.orderOff) targets.push(i); });
+    if (!targets.length) { alert('모든 프레임이 이미 왼쪽→오른쪽 순서입니다.'); return; }
+    if (!confirm(`JSON 박스 순서가 왼쪽→오른쪽이 아닌 프레임 ${targets.length}개를 정렬합니다.\n(되돌리기 Ctrl+Z 한 번으로 모두 취소할 수 있습니다)`)) return;
+
+    const cur = currentIndex >= 0 ? entries[currentIndex] : null;
+    const sel = (cur && selectedBox !== null) ? cur.boxes[selectedBox] : null;
+    const items = targets.map(i => {
+        const e = entries[i];
+        const it = { entryIdx: i, prevBoxes: e.boxes.slice(), prevOrderChanged: !!e.orderChanged };
+        setBoxOrder(e, leftToRight(e.boxes));
+        e.orderChanged = true;
+        e.dirty = true;
+        return it;
+    });
+    undoStack.push({ type: 'sort', items });
+    if (sel) selectedBox = cur.boxes.indexOf(sel);
+    populateList();
+    updateStatusFromEntries();
+    updateVinStrip();
+    drawCanvas();
+    document.getElementById('boxInfo').textContent = `${targets.length}개 프레임을 왼쪽→오른쪽 순서로 정렬했습니다`;
+    scheduleDraftSave();
+}
 
 function selectBox(idx) {
     if (currentIndex < 0) return;
@@ -1024,7 +1304,7 @@ function applyLabel() {
     entry.dirty = true;
     box.srcData.value.label_symbol = newLabel;   // JSON 원본 갱신
 
-    undoStack.push({ type: 'label', entryIdx: currentIndex, boxIdx: selectedBox, oldLabel, newLabel });
+    undoStack.push({ type: 'label', entryIdx: currentIndex, box, oldLabel, newLabel });
     updateListItem(currentIndex);
     updateStatusFromEntries();
     updateVinStrip();
@@ -1062,12 +1342,33 @@ function updateVinStrip() {
     if (!entry.hasRecord) return;
     entry.boxes.forEach((box, i) => {
         const el = document.createElement('div');
-        el.className = 'vin-char' + (i === selectedBox ? ' selected' : (box.flagged ? ' flagged' : ''));
-        el.textContent = box.label;
-        el.title = box.flagged && box.flagReason ? box.flagReason : '';
+        const misplaced = i > 0 && box.xmin < entry.boxes[i - 1].xmin;   // 앞 박스보다 왼쪽에 있음
+        el.className = 'vin-char' + (i === selectedBox ? ' selected' : (box.flagged ? ' flagged' : '')) +
+            (box.label === '' ? ' empty' : '') + (misplaced ? ' misplaced' : '');
+        el.textContent = box.label === '' ? '?' : box.label;
+        el.title = box.flagged && box.flagReason ? box.flagReason
+            : (misplaced ? '앞 박스보다 왼쪽에 있습니다 (JSON 순서 어긋남)' : (box.label === '' ? '라벨 미입력' : ''));
         el.onclick = () => selectBox(i);
         strip.appendChild(el);
     });
+
+    // JSON 순서 상태 + 정렬 버튼
+    if (entry.boxes.length) {
+        const tail = document.createElement('div');
+        tail.className = 'order-tail';
+        const st = document.createElement('span');
+        st.className = 'order-status' + (entry.orderOff ? ' off' : '');
+        st.textContent = entry.orderOff ? '⚠ JSON 순서가 왼쪽→오른쪽이 아님' : '✓ JSON 순서: 왼쪽→오른쪽';
+        const btn = document.createElement('button');
+        btn.className = 'btn' + (entry.orderOff ? ' btn-primary' : '');
+        btn.textContent = '⇆ 좌→우 정렬 (S)';
+        btn.title = '이 프레임의 박스를 왼쪽부터 순서대로 JSON에 다시 나열합니다';
+        btn.disabled = !entry.orderOff;
+        btn.onclick = sortCurrentFrame;
+        tail.appendChild(st);
+        tail.appendChild(btn);
+        strip.appendChild(tail);
+    }
 }
 
 // ── 문제 플래그 ───────────────────────────────────────────
@@ -1192,12 +1493,57 @@ function nudgeBox(dx, dy, resize) {
 function undo() {
     if (!undoStack.length) return;
     const action = undoStack.pop();
-    const { entryIdx, boxIdx, oldLabel } = action;
-    const entry = entries[entryIdx];
-    const box = entry.boxes[boxIdx];
 
-    box.label = oldLabel;
-    box.srcData.value.label_symbol = oldLabel;
+    // 정렬 되돌리기 (한 프레임 또는 전체)
+    if (action.type === 'sort') {
+        const cur = currentIndex >= 0 ? entries[currentIndex] : null;
+        const sel = (cur && selectedBox !== null) ? cur.boxes[selectedBox] : null;
+        action.items.forEach(it => {
+            const entry = entries[it.entryIdx];
+            setBoxOrder(entry, it.prevBoxes);
+            entry.orderChanged = it.prevOrderChanged;
+            recomputeDirty(entry);
+        });
+        if (sel) selectedBox = cur.boxes.indexOf(sel);
+        if (action.items.length > 1) populateList(); else updateListItem(action.items[0].entryIdx);
+        updateStatusFromEntries();
+        updateVinStrip();
+        drawCanvas();
+        if (selectedBox !== null) updateBoxInfo();
+        scheduleDraftSave();
+        return;
+    }
+
+    const { entryIdx, box } = action;
+    const entry = entries[entryIdx];
+    const boxIdx = entry.boxes.indexOf(box);
+    if (boxIdx < 0) return;
+
+    // 박스 추가 되돌리기 → 박스 제거
+    if (action.type === 'add') {
+        entry.boxes.splice(boxIdx, 1);
+        syncDataOrder(entry);
+        computeEdges(entry);
+        computeOrder(entry);
+        recomputeDirty(entry);
+        updateListItem(entryIdx);
+        updateStatusFromEntries();
+        scheduleDraftSave();
+        if (entryIdx === currentIndex) {
+            document.getElementById('btnNextBox').disabled = !entry.boxes.length;
+            if (selectedBox === boxIdx) { selectedBox = null; deselectBox(); }
+            else {
+                if (selectedBox !== null && selectedBox > boxIdx) selectedBox--;
+                updateVinStrip();
+                drawCanvas();
+                if (selectedBox !== null) updateBoxInfo();
+            }
+        }
+        return;
+    }
+
+    box.label = action.oldLabel;
+    box.srcData.value.label_symbol = action.oldLabel;
 
     if (action.oldCoords) {
         box.xmin = action.oldCoords.xmin;
@@ -1206,10 +1552,11 @@ function undo() {
         box.ymax = action.oldCoords.ymax;
         writeCoordsToSrc(box);
         computeEdges(entry);   // 좌표 복원 → 외곽선 접촉 재판정
+        computeOrder(entry);
     }
 
-    box.modified = false;
-    entry.dirty = entry.boxes.some(b => b.modified);
+    box.modified = !!box.added;   // 새로 추가한 박스는 계속 '수정됨'
+    recomputeDirty(entry);
     updateListItem(entryIdx);
     updateStatusFromEntries();
     scheduleDraftSave();
@@ -1224,6 +1571,15 @@ function undo() {
 function saveJson() {
     const recEntries = entries.filter(e => e.record);
     if (!recEntries.length) { alert('저장할 JSON 데이터가 없습니다.'); return; }
+    // 새로 추가했는데 라벨을 아직 입력하지 않은 박스 / 순서가 어긋난 프레임은 저장 전에 알려 준다
+    const emptyNew = recEntries.reduce((c, e) => c + (e.unableToWork ? 0 : e.boxes.filter(b => b.added && b.label === '').length), 0);
+    const offN = recEntries.filter(e => !e.unableToWork && e.orderOff).length;
+    if (emptyNew || offN) {
+        const msg = (emptyNew ? `· 새로 추가한 박스 중 라벨이 비어 있는 박스: ${emptyNew}개\n` : '') +
+                    (offN ? `· JSON 박스 순서가 왼쪽→오른쪽이 아닌 프레임: ${offN}개 (하단 '전체 좌→우 정렬'로 고칠 수 있습니다)\n` : '') +
+                    '\n그대로 저장할까요?';
+        if (!confirm(msg)) return;
+    }
     // 편집 내용은 이미 각 record(srcData)에 반영되어 있음 → 그대로 직렬화
     // 작업 불가로 표시된 프레임은 어노테이션(data)을 비우고 unableToWork=1 로 저장 (원본 in-memory는 보존)
     const ndjson = recEntries.map(e => {
@@ -1244,7 +1600,7 @@ function saveJson() {
     URL.revokeObjectURL(a.href);
 
     const dirtyCount = entries.filter(e => e.dirty).length;
-    entries.forEach(e => { e.dirty = false; e.boxes.forEach(b => b.modified = false); });
+    entries.forEach(e => { e.dirty = false; e.orderChanged = false; e.boxes.forEach(b => { b.modified = false; b.added = false; }); });
     populateList();
     if (currentIndex >= 0) selectEntry(currentIndex);
     updateStatusFromEntries();
@@ -1323,8 +1679,9 @@ function updateStatusFromEntries() {
     const flaggedBoxes = entries.reduce((s, e) => s + e.boxes.filter(b => b.flagged).length, 0);
     const unable = entries.filter(e => e.unableToWork).length;
     const edge = entries.filter(e => e.edgeTouch).length;
+    const orderOff = entries.filter(e => e.orderOff).length;
     document.getElementById('bottomStatus').textContent =
-        `총 ${total}  |  레코드 ${rec}  |  수정 ${dirty}  |  문제프레임 ${flaggedFrames}  |  문제박스 ${flaggedBoxes}  |  작업불가 ${unable}  |  🔲 외곽접촉 ${edge}`;
+        `총 ${total}  |  레코드 ${rec}  |  수정 ${dirty}  |  문제프레임 ${flaggedFrames}  |  문제박스 ${flaggedBoxes}  |  작업불가 ${unable}  |  🔲 외곽접촉 ${edge}  |  ⇄ 순서어긋남 ${orderOff}`;
 }
 
 // ── 임시 저장 (브라우저 localStorage) ─────────────────────
@@ -1355,14 +1712,21 @@ function collectDraft() {
                 i, id: b.objectID || '', l: b.label,
                 c: [b.xmin, b.ymin, b.xmax, b.ymax],
                 m: b.modified ? 1 : 0, g: b.flagged ? 1 : 0, gr: b.flagReason || '',
+                n: b.added ? 1 : 0,   // 이 도구에서 새로 추가한 박스
             });
         });
-        if (!boxes.length && !e.frameFlag && !e.unableToWork) return;
-        out[entryKey(e)] = {
+        if (!boxes.length && !e.frameFlag && !e.unableToWork && !e.orderChanged) return;
+        const d = {
             f: e.frameFlag ? 1 : 0, fr: e.frameReason || '',
             u: e.unableToWork ? 1 : 0, ur: e.unableReason || '',
             b: boxes,
         };
+        // 순서를 바꿨거나 박스를 추가한 프레임은 박스 순서(objectID 목록)도 보관
+        if (e.orderChanged || e.boxes.some(b => b.added)) {
+            d.o = e.boxes.map(b => b.objectID);
+            d.oc = e.orderChanged ? 1 : 0;
+        }
+        out[entryKey(e)] = d;
         n++;
     });
     return { v: 1, jsonFile: jsonFileName, savedAt: new Date().toISOString(), count: n, entries: out };
@@ -1416,8 +1780,17 @@ function applyDraft(draft) {
         (d.b || []).forEach(sb => {
             // objectID 우선 매칭 (좌표 수정으로 정렬 순서가 바뀔 수 있으므로)
             let box = sb.id ? e.boxes.find(b => b.objectID === sb.id) : null;
-            if (!box) box = e.boxes[sb.i];
+            if (!box && sb.n) {
+                // 새로 추가했던 박스 → 다시 만든다 (자리는 아래 순서 복원에서 맞춘다)
+                if (sb.c && canEditBoxes(e)) {
+                    box = makeBox(e, { xmin: sb.c[0], ymin: sb.c[1], xmax: sb.c[2], ymax: sb.c[3] }, sb.l || '', sb.id || nextObjectId(e));
+                    e.boxes.push(box);
+                }
+            } else if (!box) {
+                box = e.boxes[sb.i];
+            }
             if (!box) { miss++; return; }
+            if (sb.n) box.added = true;
             if (sb.m) {
                 if (sb.l != null && sb.l !== '') { box.label = sb.l; box.srcData.value.label_symbol = sb.l; }
                 if (sb.c) {
@@ -1429,8 +1802,18 @@ function applyDraft(draft) {
             box.flagged = !!sb.g; box.flagReason = sb.gr || '';
             okB++;
         });
-        e.dirty = e.boxes.some(b => b.modified);
+        if (Array.isArray(d.o)) {
+            const pos = new Map(d.o.map((id, i) => [id, i]));
+            const at = (b) => (pos.has(b.objectID) ? pos.get(b.objectID) : Infinity);
+            e.boxes = e.boxes.map((b, i) => ({ b, i }))
+                .sort((p, q) => { const a = at(p.b), c = at(q.b); return a === c ? p.i - q.i : (a < c ? -1 : 1); })
+                .map(p => p.b);
+            e.orderChanged = !!d.oc;
+        }
+        syncDataOrder(e);
+        recomputeDirty(e);
         computeEdges(e);
+        computeOrder(e);
         okE++;
     });
     return { okE, okB, miss };
@@ -1475,6 +1858,9 @@ document.addEventListener('keydown', (e) => {
     if (e.ctrlKey && e.key === 's') { e.preventDefault(); saveJson(); return; }
     if (e.ctrlKey && e.key === 'z') { e.preventDefault(); undo(); return; }
 
+    // Esc: 박스 추가 모드 취소 (입력칸에 포커스가 있어도 동작)
+    if (e.key === 'Escape' && addMode) { e.preventDefault(); setAddMode(false); return; }
+
     // Shift+방향키: 선택 박스 1px 이동 (Shift+Alt+방향키: 폭/높이 1px 조절)
     if (e.shiftKey && selectedBox !== null &&
         (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
@@ -1493,8 +1879,15 @@ document.addEventListener('keydown', (e) => {
     }
 
     if (isInput) return;
+    if (e.metaKey || e.ctrlKey) return;   // Cmd+S 등 브라우저 단축키와 겹치지 않게
 
-    if (e.key === 'a' || e.key === 'ArrowLeft') {
+    if (e.code === 'KeyN') {
+        e.preventDefault();
+        toggleAddMode();
+    } else if (e.code === 'KeyS') {
+        e.preventDefault();
+        sortCurrentFrame();
+    } else if (e.key === 'a' || e.key === 'ArrowLeft') {
         e.preventDefault();
         if (currentIndex > 0) selectEntry(currentIndex - 1);
     } else if (e.key === 'd' || e.key === 'ArrowRight') {
