@@ -100,8 +100,47 @@ body { background: var(--bg); color: var(--ink); font-family: 'Segoe UI', sans-s
 .order-tail .btn { font-size: 11px; padding: 4px 10px; }
 
 /* 하단 */
-.bottom-bar { display: flex; align-items: center; gap: 10px; padding: 6px 12px; background: var(--white); border-top: 1px solid var(--border); flex-shrink: 0; }
-.bottom-bar .status { flex: 1; font-size: 12px; color: var(--muted); }
+.bottom-bar { display: flex; align-items: center; gap: 6px 10px; padding: 6px 12px; background: var(--white); border-top: 1px solid var(--border); flex-shrink: 0; flex-wrap: wrap; }
+.bottom-bar .status { flex: 1 1 360px; font-size: 12px; color: var(--muted); }
+
+/* ── 보기 전환 (프레임 보기 / 크롭 모아보기) ── */
+body.view-crops .frame-only { display: none !important; }
+body:not(.view-crops) .crops-only { display: none !important; }
+.view-switch { display: flex; gap: 0; margin-left: 14px; border: 1px solid var(--border-hi); border-radius: 5px; overflow: hidden; }
+.view-switch .btn { border-radius: 0; background: var(--white); padding: 6px 12px; }
+.view-switch .btn:hover { background: var(--hover); }
+.view-switch .btn.active { background: var(--deep-blue); color: #fff; font-weight: bold; }
+
+/* ── 크롭 모아보기 ── */
+.crop-sidebar { width: 210px; min-width: 160px; }
+.crop-sidebar h3 { font-size: 11px; color: var(--muted); padding: 8px 10px 4px; text-transform: uppercase; letter-spacing: 1px; }
+.label-list { flex: 1; overflow-y: auto; }
+.label-item { display: flex; align-items: center; gap: 8px; padding: 7px 12px; font-size: 13px; cursor: pointer; border-bottom: 1px solid var(--border); }
+.label-item:hover { background: var(--hover); }
+.label-item.active { background: var(--blue-1); color: var(--ink); }
+.label-item .chip { width: 26px; height: 26px; display: flex; align-items: center; justify-content: center; border-radius: 4px; font-weight: bold; font-family: Consolas, monospace; font-size: 14px; flex-shrink: 0; }
+.label-item .cnt { color: var(--muted); font-size: 12px; margin-left: auto; }
+.label-item.problem-group .chip { background: var(--deep-terra); color: #fff; }
+.label-item.unable-group .chip { background: var(--deep-gold); color: #fff; }
+.edit-bar { display: flex; align-items: center; gap: 10px; padding: 8px 12px; background: var(--white); border-bottom: 1px solid var(--border); flex-shrink: 0; min-height: 46px; flex-wrap: wrap; }
+.edit-bar .info { font-size: 13px; color: var(--ink); }
+.edit-bar input[type="text"].label-in { width: 46px; background: var(--white); color: var(--ink); border: 1px solid var(--border); border-radius: 4px; padding: 5px; font-size: 16px; text-align: center; text-transform: uppercase; outline: none; }
+.edit-bar input[type="text"].label-in:focus { border-color: var(--deep-blue); }
+.edit-bar .hint { font-size: 11px; color: var(--muted); margin-left: auto; }
+.grid-wrap { flex: 1; overflow-y: auto; padding: 12px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 10px; }
+.cell { position: relative; background: var(--hover); border: 2px solid var(--border); border-radius: 6px; overflow: hidden; cursor: pointer; }
+.cell canvas { display: block; width: 100%; height: 104px; background: var(--canvas-bg); }
+.cell .cap { font-size: 9px; color: var(--muted); text-align: center; padding: 2px 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cell.edited { border-color: var(--deep-gold); }
+.cell.unable { border-color: var(--deep-gold); }
+.cell.problem { border-color: var(--deep-terra); }
+.cell.selected { border-color: var(--deep-sage); box-shadow: 0 0 0 2px var(--deep-sage) inset; }
+.cell.unable::after { content: '🚫'; position: absolute; top: 2px; left: 2px; font-size: 15px; text-shadow: 0 0 3px var(--white); }
+.cell .flagbtn { position: absolute; top: 3px; right: 3px; width: 22px; height: 22px; border: none; border-radius: 4px; background: var(--white); color: var(--deep-terra); font-size: 13px; cursor: pointer; line-height: 22px; text-align: center; padding: 0; }
+.cell .flagbtn:hover { background: var(--deep-terra); color: #fff; }
+.cell.problem .flagbtn { background: var(--deep-terra); color: #fff; }
+.placeholder { grid-column: 1/-1; color: var(--muted); text-align: center; padding: 40px; font-size: 14px; }
 
 /* 스크롤바 */
 ::-webkit-scrollbar { width: 6px; }
@@ -118,13 +157,17 @@ body { background: var(--bg); color: var(--ink); font-family: 'Segoe UI', sans-s
     <button class="btn btn-primary" onclick="document.getElementById('folderInput').click()">이미지 폴더 열기</button>
     <input type="file" id="jsonInput" accept=".json,.ndjson,.txt">
     <button class="btn btn-save" onclick="document.getElementById('jsonInput').click()">JSON 열기</button>
+    <div class="view-switch" title="같은 데이터를 두 가지 화면으로 봅니다 — 수정 내용·되돌리기·임시저장·저장을 함께 씁니다">
+        <button class="btn active" id="btnViewFrame" onclick="setView('frame')">&#128444; 프레임 보기</button>
+        <button class="btn" id="btnViewCrops" onclick="setView('crops')">&#9638; 크롭 모아보기</button>
+    </div>
     <span class="status-text" id="topStatus">이미지 폴더와 JSON을 선택하세요</span>
 </div>
 
 <!-- 메인 -->
 <div class="main">
     <!-- 왼쪽 사이드바 -->
-    <div class="sidebar">
+    <div class="sidebar frame-only">
         <div class="search-box">
             <input type="text" id="searchInput" placeholder="검색 (파일명 / dataID)">
             <button class="btn btn-toggle" id="btnProblemOnly" onclick="toggleProblemOnly()">문제만</button>
@@ -135,7 +178,7 @@ body { background: var(--bg); color: var(--ink); font-family: 'Segoe UI', sans-s
     </div>
 
     <!-- 오른쪽 -->
-    <div class="content">
+    <div class="content frame-only">
         <div class="canvas-wrap" id="canvasWrap">
             <canvas id="canvas"></canvas>
         </div>
@@ -165,6 +208,27 @@ body { background: var(--bg); color: var(--ink); font-family: 'Segoe UI', sans-s
         </div>
         <div class="vin-strip" id="vinStrip"></div>
     </div>
+
+    <!-- 크롭 모아보기: 라벨 그룹 목록 + 크롭 그리드 -->
+    <div class="sidebar crop-sidebar crops-only">
+        <h3>라벨 그룹</h3>
+        <div class="label-list" id="labelList"></div>
+    </div>
+    <div class="content crops-only">
+        <div class="edit-bar">
+            <span class="info" id="cropInfo">라벨 그룹을 선택하세요</span>
+            <label style="font-size:12px;color:var(--muted);">라벨 수정:</label>
+            <input type="text" class="label-in" id="cropLabelInput" maxlength="1" disabled>
+            <button class="btn btn-primary" id="btnCropApply" disabled onclick="applyCropLabel()">적용</button>
+            <button class="btn" id="btnCropFlag" disabled onclick="toggleCropProblem()">&#9873; 문제 표시</button>
+            <button class="btn" id="btnCropUnable" disabled onclick="toggleCropUnable()">&#128683; 작업 불가</button>
+            <button class="btn" id="btnCropOpen" disabled onclick="openCropInFrame()" title="이 크롭이 속한 프레임을 프레임 보기에서 엽니다 (더블클릭 / O)">&#128269; 프레임에서 보기</button>
+            <span class="hint">크롭 클릭 &rarr; 선택 &middot; 라벨 입력 후 Enter &middot; q=문제표시 &middot; 더블클릭/o=프레임에서 보기</span>
+        </div>
+        <div class="grid-wrap" id="gridWrap">
+            <div class="grid" id="grid"><div class="placeholder">이미지 폴더와 JSON을 로드한 뒤 왼쪽에서 라벨을 선택하세요.</div></div>
+        </div>
+    </div>
 </div>
 
 <!-- 하단 -->
@@ -173,9 +237,10 @@ body { background: var(--bg); color: var(--ink); font-family: 'Segoe UI', sans-s
     <span class="autosave" id="autosaveStatus"></span>
     <button class="btn" onclick="clearDraft(true)" title="브라우저에 보관된 임시 저장 내역을 지웁니다" style="font-size:11px;">&#128465; 임시저장 지우기</button>
     <button class="btn btn-save" onclick="saveJson()">&#128190; 교정 JSON 저장 (Ctrl+S)</button>
-    <button class="btn" onclick="undo()">&#8617; 되돌리기 (Ctrl+Z)</button>
+    <button class="btn" onclick="undo(); if (appView === 'crops') { frameStale = true; refreshCrops(); }">&#8617; 되돌리기 (Ctrl+Z)</button>
     <button class="btn" onclick="sortAllFrames()" title="JSON 안의 박스 순서가 왼쪽→오른쪽이 아닌 모든 프레임을 한 번에 정렬합니다">&#8646; 전체 좌&rarr;우 정렬</button>
-    <button class="btn btn-csv" onclick="exportCsv()">&#128229; 문제 dataID CSV 추출</button>
+    <button class="btn btn-csv" onclick="exportCsv()" title="문제 표시 1건당 1행 (박스 좌표·사유 포함)">&#128229; 문제 CSV (박스별)</button>
+    <button class="btn btn-csv" onclick="exportCsvByDataId()" title="dataID당 1행, 중복 없음 (기존 Crop Review 형식)">&#128229; 문제 CSV (dataID별)</button>
 </div>
 
 <script>
@@ -209,6 +274,11 @@ const DRAG_EPS = 2;      // 이만큼 움직여야 '끌기'로 판정 (클릭 �
 let addMode = false;     // 박스 추가 모드 (N 토글)
 let drawBox = null;      // 그리는 중인 새 박스 {x0,y0,x1,y1} (원본 이미지 px)
 const MIN_NEW_BOX = 3;   // 새 박스 최소 폭/높이(px) — 실수로 찍힌 점 방지
+
+// 보기 전환: 'frame'(프레임 한 장씩) | 'crops'(라벨별 크롭 모아보기)
+let appView = 'frame';
+let cropsStale = true;    // 프레임 보기에서 바뀐 내용이 크롭 그리드에 아직 반영되지 않음
+let frameStale = false;   // 크롭 보기에서 바뀐 내용이 프레임 화면에 아직 반영되지 않음
 
 let loadedImages = {};    // { filename: File }
 let loadedRecords = [];   // [ record ]
@@ -408,6 +478,7 @@ function rebuildEntries() {
 
     maybeRestoreDraft();   // 임시 저장된 수정 내역이 있으면 복원
 
+    resetCrops();          // 크롭 모아보기도 새 데이터로 초기화
     if (entries.length > 0) selectEntry(0);
 
     scanEdges();   // 외곽선 접촉 여부를 백그라운드로 채운다
@@ -1320,30 +1391,37 @@ function deselectBox() {
 }
 
 // ── 라벨 편집 ─────────────────────────────────────────────
+function isValidLabel(l) { return !!l && /^[A-Z0-9*\-]$/.test(l); }
+
+// 두 보기(프레임/크롭)가 함께 쓰는 라벨 변경: JSON 원본·되돌리기·임시저장까지 처리
+function changeLabel(entryIdx, box, newLabel) {
+    const entry = entries[entryIdx];
+    const oldLabel = box.label;
+    box.label = newLabel;
+    box.modified = true;
+    entry.dirty = true;
+    box.srcData.value.label_symbol = newLabel;   // JSON 원본 갱신
+    undoStack.push({ type: 'label', entryIdx, box, oldLabel, newLabel });
+    updateListItem(entryIdx);
+    updateStatusFromEntries();
+    scheduleDraftSave();
+}
+
 function applyLabel() {
     if (selectedBox === null || currentIndex < 0) return;
     const entry = entries[currentIndex];
     const box = entry.boxes[selectedBox];
     const newLabel = document.getElementById('labelInput').value.trim().toUpperCase();
 
-    if (!newLabel || !/^[A-Z0-9*\-]$/.test(newLabel)) {
+    if (!isValidLabel(newLabel)) {
         alert('라벨은 A-Z, 0-9, -, * 중 하나여야 합니다.');
         return;
     }
     if (newLabel === box.label) { nextBox(); return; }
 
-    const oldLabel = box.label;
-    box.label = newLabel;
-    box.modified = true;
-    entry.dirty = true;
-    box.srcData.value.label_symbol = newLabel;   // JSON 원본 갱신
-
-    undoStack.push({ type: 'label', entryIdx: currentIndex, box, oldLabel, newLabel });
-    updateListItem(currentIndex);
-    updateStatusFromEntries();
+    changeLabel(currentIndex, box, newLabel);
     updateVinStrip();
     drawCanvas();
-    scheduleDraftSave();
 
     document.getElementById('boxInfo').textContent =
         `박스 #${selectedBox+1}/${entry.boxes.length}  |  라벨: [${newLabel}]  |  (${box.xmin},${box.ymin})-(${box.xmax},${box.ymax})`;
@@ -1662,6 +1740,7 @@ function saveJson() {
     if (currentIndex >= 0) selectEntry(currentIndex);
     updateStatusFromEntries();
     saveDraftNow();
+    if (appView === 'crops') refreshCrops(); else cropsStale = true;   // '수정됨' 표시 초기화
     alert(`교정 JSON 저장 완료 (${recEntries.length}개 레코드, 수정 ${dirtyCount}건).`);
 }
 
@@ -1701,6 +1780,485 @@ function exportCsv() {
     const boxN = rows.filter(r => r[2] === 'box').length;
     const unableN = rows.filter(r => r[2] === '작업불가').length;
     alert(`CSV 추출 완료 — 작업불가 ${unableN}건, 프레임 ${frameN}건, 박스 ${boxN}건 (총 ${rows.length}행).`);
+}
+
+// ── 문제 CSV (dataID별 1행, 기존 Crop Review 형식) ───────
+function exportCsvByDataId() {
+    const header = ['dataID', 'filename', 'type', 'problemBoxCount', 'problemLabels', 'problemObjectIDs', 'reason'];
+    const rows = [];
+    // dataID 단위 1행, 중복 없음. 작업불가면 작업불가 행(어노테이션이 삭제되므로 문제 행 대신), 아니면 문제 행
+    entries.forEach(e => {
+        if (!e.record) return;
+        if (e.unableToWork) {
+            rows.push([e.dataID, e.filename, '작업불가', '', '', '', '작업불가 처리' + (e.unableReason ? ' — ' + e.unableReason : '')]);
+            return;
+        }
+        const pbs = e.boxes.filter(b => b.flagged);
+        if (!pbs.length && !e.frameFlag) return;
+        const reasons = [];
+        if (e.frameFlag) reasons.push('프레임 문제' + (e.frameReason ? ' — ' + e.frameReason : ''));
+        pbs.forEach(b => { if (b.flagReason) reasons.push(`[${b.label}] ${b.flagReason}`); });
+        rows.push([e.dataID, e.filename, '문제', pbs.length, pbs.map(b => b.label).join(' '), pbs.map(b => b.objectID).join(' '), reasons.join(' / ')]);
+    });
+    if (!rows.length) { alert('문제/작업불가로 표시된 항목이 없습니다.'); return; }
+    const lines = [header, ...rows].map(r => r.map(csvCell).join(','));
+    const csv = '\uFEFF' + lines.join('\r\n') + '\r\n';   // BOM → 엑셀 한글 정상
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = jsonFileName.replace(/\.[^.]+$/, '') + '_problems_dataID.csv';
+    a.click();
+    URL.revokeObjectURL(a.href);
+    const unableN = rows.filter(r => r[2] === '작업불가').length;
+    const probN = rows.filter(r => r[2] === '문제').length;
+    alert(`CSV 저장 완료 — 작업불가 ${unableN}건, 문제 ${probN}건 (총 ${rows.length}개 dataID, 중복 제거).`);
+}
+
+// ══════════════════════════════════════════════════════════
+//  크롭 모아보기 (기존 Crop Review를 합친 화면)
+//  - 같은 entries/boxes를 그대로 쓴다. 박스는 인덱스가 아니라 객체 참조로 가리킨다
+//    (프레임 보기에서 추가·삭제·정렬하면 인덱스가 바뀌기 때문).
+// ══════════════════════════════════════════════════════════
+const PROBLEM_GROUP = '__PROBLEM__';
+const UNABLE_GROUP = '__UNABLE__';
+let labelIndex = new Map();   // label -> [{entryIdx, box}]
+let currentLabel = null;      // 선택된 라벨 그룹 (또는 PROBLEM_GROUP / UNABLE_GROUP)
+let selectedCell = null;      // 선택된 크롭 셀 (DOM). cell._entryIdx / cell._box
+let cropObserver = null;
+
+const cropColorCache = {};
+let cropColorSeq = 0;
+function colorForLabel(label) {
+    if (!(label in cropColorCache)) cropColorCache[label] = COLORS[cropColorSeq++ % COLORS.length];
+    return cropColorCache[label];
+}
+function escapeHtml(s) { return s.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+
+// ── 보기 전환 ─────────────────────────────────────────────
+function setView(v) {
+    v = (v === 'crops') ? 'crops' : 'frame';
+    if (v === 'crops') setAddMode(false, true);
+    appView = v;
+    document.body.classList.toggle('view-crops', v === 'crops');
+    document.getElementById('btnViewFrame').className = 'btn' + (v === 'frame' ? ' active' : '');
+    document.getElementById('btnViewCrops').className = 'btn' + (v === 'crops' ? ' active' : '');
+    try { history.replaceState(null, '', v === 'crops' ? '#crops' : location.pathname + location.search); } catch {}
+    if (v === 'crops') {
+        if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+        if (cropsStale) refreshCrops();
+    } else {
+        // 크롭 보기에서 고친 내용을 프레임 화면에 반영
+        if (frameStale && currentIndex >= 0) selectEntry(currentIndex);
+        else drawCanvas();
+        frameStale = false;
+    }
+}
+
+// ── 라벨 그룹 인덱스 ──────────────────────────────────────
+function buildLabelIndex() {
+    labelIndex = new Map();
+    entries.forEach((e, ei) => {
+        if (!e.hasRecord) return;
+        e.boxes.forEach(b => {
+            if (!labelIndex.has(b.label)) labelIndex.set(b.label, []);
+            labelIndex.get(b.label).push({ entryIdx: ei, box: b });
+        });
+    });
+}
+
+function problemRefs() {
+    const refs = [];
+    entries.forEach((e, ei) => e.boxes.forEach(b => { if (b.flagged) refs.push({ entryIdx: ei, box: b }); }));
+    return refs;
+}
+
+function unableRefs() {
+    const refs = [];
+    entries.forEach((e, ei) => { if (e.unableToWork) e.boxes.forEach(b => refs.push({ entryIdx: ei, box: b })); });
+    return refs;
+}
+
+function refsForCurrent() {
+    if (currentLabel === PROBLEM_GROUP) return problemRefs();
+    if (currentLabel === UNABLE_GROUP) return unableRefs();
+    return (labelIndex.get(currentLabel) || []).slice();
+}
+
+// 데이터를 새로 불러왔을 때: 그룹 선택·이미지 캐시까지 모두 초기화
+function resetCrops() {
+    currentLabel = null;
+    selectedCell = null;
+    clearCropImageCache();
+    buildLabelIndex();
+    renderLabelList();
+    setCropEditEnabled(false);
+    if (cropObserver) cropObserver.disconnect();
+    document.getElementById('cropInfo').textContent = '라벨 그룹을 선택하세요';
+    document.getElementById('grid').innerHTML = '<div class="placeholder">' +
+        (entries.some(e => e.hasRecord) ? '왼쪽에서 라벨 그룹을 선택하세요.' : '이미지 폴더와 JSON을 로드한 뒤 왼쪽에서 라벨을 선택하세요.') + '</div>';
+    cropsStale = false;
+}
+
+// 프레임 보기에서 바뀐 내용 반영: 그룹·스크롤 위치·선택을 최대한 유지한 채 다시 그린다
+function refreshCrops() {
+    const wrap = document.getElementById('gridWrap');
+    const top = wrap.scrollTop;
+    const selBox = selectedCell ? selectedCell._box : null;
+    buildLabelIndex();
+    renderLabelList();
+    cropsStale = false;
+    if (currentLabel === null) return;
+    renderGrid();
+    wrap.scrollTop = top;
+    if (selBox) {
+        const cell = [...document.querySelectorAll('#grid .cell')].find(c => c._box === selBox);
+        if (cell) selectCell(cell, true);
+    }
+}
+
+// ── 사이드바 (라벨 그룹) ──────────────────────────────────
+function renderLabelList() {
+    const list = document.getElementById('labelList');
+    list.innerHTML = '';
+
+    const pdiv = document.createElement('div');
+    pdiv.className = 'label-item problem-group' + (currentLabel === PROBLEM_GROUP ? ' active' : '');
+    pdiv.innerHTML = `<span class="chip">&#9873;</span><span>문제 표시</span><span class="cnt">${problemRefs().length}</span>`;
+    pdiv.onclick = () => selectLabel(PROBLEM_GROUP);
+    list.appendChild(pdiv);
+
+    const udiv = document.createElement('div');
+    udiv.className = 'label-item unable-group' + (currentLabel === UNABLE_GROUP ? ' active' : '');
+    udiv.innerHTML = `<span class="chip">&#128683;</span><span>작업 불가</span><span class="cnt">${unableRefs().length}</span>`;
+    udiv.onclick = () => selectLabel(UNABLE_GROUP);
+    list.appendChild(udiv);
+
+    const labels = [...labelIndex.keys()].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+    labels.forEach(lb => {
+        const refs = labelIndex.get(lb);
+        if (!refs.length) return;
+        const color = colorForLabel(lb);
+        const div = document.createElement('div');
+        div.className = 'label-item' + (currentLabel === lb ? ' active' : '');
+        div.innerHTML = `<span class="chip" style="background:${color};color:${textColorFor(color)}">${lb === '' ? '∅' : escapeHtml(lb)}</span>` +
+            `<span>라벨 ${lb === '' ? '(빈값)' : escapeHtml(lb)}</span><span class="cnt">${refs.length}</span>`;
+        div.onclick = () => selectLabel(lb);
+        list.appendChild(div);
+    });
+}
+
+function selectLabel(label) {
+    currentLabel = label;
+    selectedCell = null;
+    setCropEditEnabled(false);
+    renderLabelList();
+    document.getElementById('cropInfo').textContent =
+        (label === PROBLEM_GROUP ? '문제 표시된 크롭'
+            : label === UNABLE_GROUP ? '작업 불가 프레임의 크롭'
+            : `라벨 [${label === '' ? '빈값' : label}]`) + ' 그룹';
+    renderGrid();
+    document.getElementById('gridWrap').scrollTop = 0;
+}
+
+// ── 크롭용 이미지 캐시 (LRU) ──────────────────────────────
+const cropImgCache = new Map();    // entryIdx -> {img, url}
+const cropImgPending = new Map();  // entryIdx -> Promise
+const CROP_IMG_CACHE_MAX = 50;
+
+function clearCropImageCache() {
+    cropImgCache.forEach(v => URL.revokeObjectURL(v.url));
+    cropImgCache.clear();
+    cropImgPending.clear();
+}
+
+function loadCropImage(entryIdx) {
+    if (cropImgCache.has(entryIdx)) {
+        const v = cropImgCache.get(entryIdx);
+        cropImgCache.delete(entryIdx); cropImgCache.set(entryIdx, v);   // LRU 갱신
+        return Promise.resolve(v.img);
+    }
+    if (cropImgPending.has(entryIdx)) return cropImgPending.get(entryIdx);
+    const file = entries[entryIdx] && entries[entryIdx].imageFile;
+    if (!file) return Promise.resolve(null);
+    const p = new Promise((resolve) => {
+        const url = URL.createObjectURL(file);
+        const img = new Image();
+        img.onload = () => {
+            if (cropImgPending.get(entryIdx) !== p) { URL.revokeObjectURL(url); resolve(null); return; }   // 그 사이 데이터가 바뀜
+            cropImgPending.delete(entryIdx);
+            cropImgCache.set(entryIdx, { img, url });
+            while (cropImgCache.size > CROP_IMG_CACHE_MAX) {
+                const oldKey = cropImgCache.keys().next().value;
+                const old = cropImgCache.get(oldKey);
+                cropImgCache.delete(oldKey);
+                URL.revokeObjectURL(old.url);
+            }
+            resolve(img);
+        };
+        img.onerror = () => { if (cropImgPending.get(entryIdx) === p) cropImgPending.delete(entryIdx); URL.revokeObjectURL(url); resolve(null); };
+        img.src = url;
+    });
+    cropImgPending.set(entryIdx, p);
+    return p;
+}
+
+// ── 그리드 ────────────────────────────────────────────────
+function cellClass(entry, box) {
+    return 'cell' + (box.modified ? ' edited' : '') + (entry.unableToWork ? ' unable' : '') + (box.flagged ? ' problem' : '');
+}
+
+function renderGrid() {
+    const grid = document.getElementById('grid');
+    grid.innerHTML = '';
+    selectedCell = null;
+    setCropEditEnabled(false);
+    if (cropObserver) cropObserver.disconnect();
+    cropObserver = new IntersectionObserver(onCropIntersect, { root: document.getElementById('gridWrap'), rootMargin: '200px' });
+
+    const refs = refsForCurrent();
+    if (!refs.length) {
+        grid.innerHTML = '<div class="placeholder">이 그룹에 크롭이 없습니다.</div>';
+        return;
+    }
+
+    refs.forEach(ref => {
+        const entry = entries[ref.entryIdx];
+        const box = ref.box;
+        const cell = document.createElement('div');
+        cell.className = cellClass(entry, box);
+        cell._entryIdx = ref.entryIdx;
+        cell._box = box;
+        cell._drawn = false;
+
+        const cv = document.createElement('canvas');
+        cv.width = 104; cv.height = 104;
+        cell.appendChild(cv);
+
+        const cap = document.createElement('div');
+        cap.className = 'cap';
+        cap.textContent = entry.dataID || entry.filename;
+        cap.title = entry.filename;
+        cell.appendChild(cap);
+
+        const fb = document.createElement('button');
+        fb.className = 'flagbtn';
+        fb.innerHTML = '&#9873;';
+        fb.title = '문제 표시';
+        fb.onclick = (ev) => { ev.stopPropagation(); selectCell(cell); toggleCropProblem(); };
+        cell.appendChild(fb);
+
+        cell.onclick = () => selectCell(cell);
+        cell.ondblclick = () => { selectCell(cell); openCropInFrame(); };
+        grid.appendChild(cell);
+        cropObserver.observe(cell);
+    });
+}
+
+function onCropIntersect(items) {
+    items.forEach(it => {
+        if (!it.isIntersecting) return;
+        const cell = it.target;
+        if (cell._drawn) { cropObserver.unobserve(cell); return; }
+        drawCrop(cell);
+    });
+}
+
+async function drawCrop(cell) {
+    const entry = entries[cell._entryIdx];
+    const box = cell._box;
+    const cv = cell.querySelector('canvas');
+    const ctx = cv.getContext('2d');
+    if (!entry || !entry.imageFile) {
+        ctx.fillStyle = '#eef4ff'; ctx.fillRect(0, 0, cv.width, cv.height);
+        ctx.fillStyle = '#3f5170'; ctx.font = '11px sans-serif'; ctx.textAlign = 'center';
+        ctx.fillText('이미지 없음', cv.width / 2, cv.height / 2);
+        cell._drawn = true; return;
+    }
+    const img = await loadCropImage(cell._entryIdx);
+    if (!img || !cell.isConnected) return;
+    cell._drawn = true;
+    if (cropObserver) cropObserver.unobserve(cell);
+
+    const bw = box.xmax - box.xmin, bh = box.ymax - box.ymin;
+    const pad = Math.max(4, Math.max(bw, bh) * 0.15);
+    const sx = Math.max(0, box.xmin - pad), sy = Math.max(0, box.ymin - pad);
+    const sx2 = Math.min(img.width, box.xmax + pad), sy2 = Math.min(img.height, box.ymax + pad);
+    const sw = Math.max(1, sx2 - sx), sh = Math.max(1, sy2 - sy);
+
+    const cw = cv.width, ch = cv.height;
+    ctx.fillStyle = '#000'; ctx.fillRect(0, 0, cw, ch);
+    const scale = Math.min(cw / sw, ch / sh);
+    const dw = sw * scale, dh = sh * scale;
+    const dx = (cw - dw) / 2, dy = (ch - dh) / 2;
+    ctx.drawImage(img, sx, sy, sw, sh, dx, dy, dw, dh);
+
+    // 박스 외곽선 (크롭 안에서의 실제 박스 위치)
+    ctx.strokeStyle = '#4ecdc4'; ctx.lineWidth = 1;
+    ctx.strokeRect(dx + (box.xmin - sx) * scale, dy + (box.ymin - sy) * scale, bw * scale, bh * scale);
+
+    // 라벨 chip
+    const color = colorForLabel(box.label);
+    ctx.font = 'bold 12px Consolas, monospace';
+    ctx.textAlign = 'left';
+    const t = box.label === '' ? '∅' : box.label;
+    const tw = ctx.measureText(t).width + 6;
+    ctx.fillStyle = color; ctx.fillRect(0, 0, tw, 16);
+    ctx.fillStyle = textColorFor(color); ctx.fillText(t, 3, 12);
+}
+
+// ── 크롭 선택 / 편집 ──────────────────────────────────────
+function selectCell(cell, quiet) {
+    if (selectedCell) selectedCell.classList.remove('selected');
+    selectedCell = cell;
+    cell.classList.add('selected');
+    const entry = entries[cell._entryIdx];
+    const box = cell._box;
+    document.getElementById('cropInfo').textContent =
+        `dataID ${entry.dataID} · ${box.objectID} · 라벨 [${box.label === '' ? '빈값' : box.label}]` +
+        (box.flagged ? ' · ⚑문제' + (box.flagReason ? `(${box.flagReason})` : '') : '') + (entry.unableToWork ? ' · 🚫작업불가' : '');
+    setCropEditEnabled(true);
+    const inp = document.getElementById('cropLabelInput');
+    inp.value = box.label;
+    if (!quiet) { inp.focus(); inp.select(); }
+    updateCropFlagBtn(box);
+    updateCropUnableBtn(entry);
+}
+
+function setCropEditEnabled(on) {
+    ['cropLabelInput', 'btnCropApply', 'btnCropFlag', 'btnCropUnable', 'btnCropOpen'].forEach(id => {
+        document.getElementById(id).disabled = !on;
+    });
+    if (!on) document.getElementById('cropLabelInput').value = '';
+}
+
+function updateCropFlagBtn(box) {
+    const btn = document.getElementById('btnCropFlag');
+    btn.className = 'btn' + (box.flagged ? ' btn-primary' : '');
+    btn.innerHTML = box.flagged ? '⚑ 문제 해제' : '⚑ 문제 표시';
+}
+
+function updateCropUnableBtn(entry) {
+    const btn = document.getElementById('btnCropUnable');
+    btn.className = 'btn' + (entry && entry.unableToWork ? ' btn-primary' : '');
+    btn.innerHTML = (entry && entry.unableToWork) ? '🚫 작업불가 해제' : '🚫 작업 불가';
+}
+
+function applyCropLabel() {
+    if (!selectedCell) return;
+    const entryIdx = selectedCell._entryIdx;
+    const box = selectedCell._box;
+    const newLabel = document.getElementById('cropLabelInput').value.trim().toUpperCase();
+    if (!isValidLabel(newLabel)) { alert('라벨은 A-Z, 0-9, -, * 중 하나여야 합니다.'); return; }
+    if (newLabel === box.label) return;
+
+    const oldLabel = box.label;
+    changeLabel(entryIdx, box, newLabel);   // 되돌리기·임시저장 포함
+
+    // 라벨 그룹 이동
+    const oldArr = labelIndex.get(oldLabel);
+    if (oldArr) {
+        const i = oldArr.findIndex(r => r.box === box);
+        if (i >= 0) oldArr.splice(i, 1);
+    }
+    if (!labelIndex.has(newLabel)) labelIndex.set(newLabel, []);
+    labelIndex.get(newLabel).push({ entryIdx, box });
+
+    // 라벨 그룹을 보는 중이면 셀 제거 (더 이상 이 그룹 소속이 아님)
+    const cell = selectedCell;
+    selectedCell = null;
+    setCropEditEnabled(false);
+    if (currentLabel !== PROBLEM_GROUP && currentLabel !== UNABLE_GROUP && currentLabel !== newLabel) {
+        cell.remove();
+    } else {
+        cell.className = cellClass(entries[entryIdx], box);
+        cell._drawn = false; drawCrop(cell);   // 라벨 chip 갱신
+    }
+    document.getElementById('cropInfo').textContent =
+        `라벨 [${oldLabel === '' ? '빈값' : oldLabel}] → [${newLabel}] 수정됨 (Ctrl+Z 되돌리기)`;
+    renderLabelList();
+}
+
+function toggleCropProblem() {
+    if (!selectedCell) return;
+    const entryIdx = selectedCell._entryIdx;
+    const box = selectedCell._box;
+    box.flagged = !box.flagged;
+    if (!box.flagged) box.flagReason = '';
+    updateListItem(entryIdx);
+    updateStatusFromEntries();
+    scheduleDraftSave();
+
+    selectedCell.classList.toggle('problem', box.flagged);
+    // 문제 그룹을 보는 중에 해제하면 목록에서 제거
+    if (currentLabel === PROBLEM_GROUP && !box.flagged) {
+        selectedCell.remove(); selectedCell = null; setCropEditEnabled(false);
+    } else {
+        updateCropFlagBtn(box);
+    }
+    renderLabelList();
+}
+
+function toggleCropUnable() {
+    if (!selectedCell) return;
+    const entryIdx = selectedCell._entryIdx;
+    const entry = entries[entryIdx];
+    if (!entry.unableToWork) {
+        const r = prompt('작업 불가 사유 (선택 입력, 취소 시 표시 안 함)', entry.unableReason || '');
+        if (r === null) return;   // 취소
+        entry.unableToWork = true;
+        entry.unableReason = r.trim();
+    } else {
+        entry.unableToWork = false;
+        entry.unableReason = '';
+    }
+    updateListItem(entryIdx);
+    updateStatusFromEntries();
+    scheduleDraftSave();
+
+    // 같은 프레임의 셀 전부 표시 갱신
+    const cells = [...document.querySelectorAll('#grid .cell')].filter(c => c._entryIdx === entryIdx);
+    cells.forEach(c => c.classList.toggle('unable', entry.unableToWork));
+    // 작업불가 그룹을 보는 중에 해제하면 목록에서 제거
+    if (currentLabel === UNABLE_GROUP && !entry.unableToWork) {
+        cells.forEach(c => c.remove());
+        selectedCell = null; setCropEditEnabled(false);
+    } else {
+        updateCropUnableBtn(entry);
+    }
+    renderLabelList();
+}
+
+// 선택한 크롭이 속한 프레임을 프레임 보기에서 연다 (박스 선택까지)
+function openCropInFrame() {
+    if (!selectedCell) return;
+    const entryIdx = selectedCell._entryIdx;
+    const box = selectedCell._box;
+    frameStale = false;          // 아래에서 프레임을 새로 연다
+    setView('frame');
+    selectEntry(entryIdx);
+    const i = entries[entryIdx].boxes.indexOf(box);
+    if (i >= 0) selectBox(i);
+}
+
+// 크롭 모아보기 전용 키 처리
+function handleCropKey(e) {
+    if (e.target.id === 'cropLabelInput') {
+        if (e.key === 'Enter') { e.preventDefault(); applyCropLabel(); }
+        else if (e.key === 'Escape') { e.preventDefault(); e.target.blur(); }
+        return;
+    }
+    if (e.target.tagName === 'INPUT') return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (!selectedCell) return;
+    // VIN에는 I·O·Q가 쓰이지 않으므로 q, o를 명령 키로 쓴다
+    if (e.key === 'q') { e.preventDefault(); toggleCropProblem(); }
+    else if (e.key === 'o' || e.key === 'O') { e.preventDefault(); openCropInFrame(); }
+    else if (/^[a-zA-Z0-9\-]$/.test(e.key)) {
+        const inp = document.getElementById('cropLabelInput');
+        inp.value = e.key.toUpperCase();
+        inp.focus(); inp.select();
+        e.preventDefault();
+    }
 }
 
 // ── 보기 모드 토글 ────────────────────────────────────────
@@ -1806,6 +2364,8 @@ function saveDraftNow() {
 }
 
 function scheduleDraftSave() {
+    // 모든 수정이 이 함수를 거친다 → 지금 보고 있지 않은 쪽 화면을 '갱신 필요'로 표시
+    if (appView === 'crops') frameStale = true; else cropsStale = true;
     if (draftSaveTimer) clearTimeout(draftSaveTimer);
     draftSaveTimer = setTimeout(saveDraftNow, 400);
 }
@@ -1920,7 +2480,15 @@ document.addEventListener('keydown', (e) => {
     const isInput = e.target.tagName === 'INPUT';
 
     if (e.ctrlKey && e.key === 's') { e.preventDefault(); saveJson(); return; }
-    if (e.ctrlKey && e.key === 'z') { e.preventDefault(); undo(); return; }
+    if (e.ctrlKey && e.key === 'z') {
+        e.preventDefault();
+        undo();
+        if (appView === 'crops') { frameStale = true; refreshCrops(); }   // 되돌린 결과를 그리드에 반영
+        return;
+    }
+
+    // 크롭 모아보기에서는 글자 키가 라벨 입력이므로 전용 처리로 넘긴다
+    if (appView === 'crops') { handleCropKey(e); return; }
 
     // Esc: 박스 추가 모드 취소 (입력칸에 포커스가 있어도 동작)
     if (e.key === 'Escape' && addMode) { e.preventDefault(); setAddMode(false); return; }
@@ -1955,7 +2523,10 @@ document.addEventListener('keydown', (e) => {
     if (isInput) return;
     if (e.metaKey || e.ctrlKey) return;   // Cmd+S 등 브라우저 단축키와 겹치지 않게
 
-    if (e.code === 'KeyN') {
+    if (e.code === 'KeyG') {
+        e.preventDefault();
+        setView('crops');
+    } else if (e.code === 'KeyN') {
         e.preventDefault();
         toggleAddMode();
     } else if (e.code === 'KeyS') {
@@ -1988,6 +2559,9 @@ document.addEventListener('keydown', (e) => {
         toggleUnable();
     }
 });
+
+// 주소가 …/#crops 이면 크롭 모아보기로 시작 (예전 crop-review.html 링크가 여기로 넘어온다)
+if (location.hash === '#crops') setView('crops');
 </script>
 </body>
 </html>
