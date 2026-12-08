@@ -148,6 +148,7 @@ body { background: var(--bg); color: var(--ink); font-family: 'Segoe UI', sans-s
             <input type="text" class="label-in" id="labelInput" maxlength="1" disabled>
             <button class="btn btn-primary" id="btnApply" disabled onclick="applyLabel()">적용</button>
             <button class="btn" id="btnNextBox" disabled onclick="nextBox()">다음 박스 &rarr;</button>
+            <button class="btn" id="btnDeleteBox" disabled onclick="deleteSelectedBox()" title="선택한 박스를 JSON에서 삭제합니다 (Delete 또는 Shift+Backspace · Ctrl+Z로 되돌리기)">&#128465; 박스 삭제 (Del)</button>
             <button class="btn btn-flag" id="btnFlagBox" disabled onclick="toggleBoxFlag()">&#9873; 박스 문제</button>
             <button class="btn btn-flag" id="btnFlagFrame" disabled onclick="toggleFrameFlag()">&#9873; 프레임 문제</button>
             <button class="btn btn-flag" id="btnUnable" disabled onclick="toggleUnable()">&#128683; 작업 불가</button>
@@ -160,7 +161,7 @@ body { background: var(--bg); color: var(--ink); font-family: 'Segoe UI', sans-s
             <label>xmax:</label><input type="number" id="coordXmax" disabled>
             <label>ymax:</label><input type="number" id="coordYmax" disabled>
             <button class="btn" id="btnCoordApply" disabled onclick="applyCoords()" style="font-size:11px;padding:3px 10px;">좌표 적용</button>
-            <span class="hint">박스를 클릭한 뒤 &middot; 모서리/변 핸들을 끌어 크기 조절 &middot; 안쪽을 끌어 이동 &middot; Shift+방향키 미세 조정 &middot; N: 새 박스 그리기</span>
+            <span class="hint">박스를 클릭한 뒤 &middot; 모서리/변 핸들을 끌어 크기 조절 &middot; 안쪽을 끌어 이동 &middot; Shift+방향키 미세 조정 &middot; N: 새 박스 그리기 &middot; Del: 박스 삭제</span>
         </div>
         <div class="vin-strip" id="vinStrip"></div>
     </div>
@@ -180,7 +181,7 @@ body { background: var(--bg); color: var(--ink); font-family: 'Segoe UI', sans-s
 <script>
 // ── 상태 ──────────────────────────────────────────────────
 // entry: {dataID, filename, imageFile, record, nameKey, boxes[], dirty, frameFlag, frameReason, hasRecord, hasImage,
-//         orderOff(JSON 순서가 좌→우가 아님), orderChanged(이 도구에서 순서를 바꿈)}
+//         orderOff(JSON 순서가 좌→우가 아님), orderChanged(이 도구에서 순서를 바꿈), deleted[](삭제한 원본 박스 objectID)}
 // box:   {objectID, srcData, xmin, ymin, xmax, ymax, angle, label, modified, added, flagged, flagReason}
 // 불변식: entry.boxes[i].srcData === record[nameKey].data[i]  (화면 순서 = JSON 순서)
 let entries = [];
@@ -333,7 +334,7 @@ function leftToRight(boxes) {
 }
 
 function recomputeDirty(entry) {
-    entry.dirty = !!entry.orderChanged || entry.boxes.some(b => b.modified);
+    entry.dirty = !!entry.orderChanged || entry.deleted.length > 0 || entry.boxes.some(b => b.modified);
 }
 
 function canEditBoxes(entry) {
@@ -370,7 +371,7 @@ function rebuildEntries() {
             hasRecord: true,
             hasImage: !!img,
             imgW: null, imgH: null, edgeTouch: false,
-            orderOff: false, orderChanged: false,
+            orderOff: false, orderChanged: false, deleted: [],
         });
         computeOrder(list[list.length - 1]);
     });
@@ -384,7 +385,7 @@ function rebuildEntries() {
             unableToWork: false, unableReason: '',
             hasRecord: false, hasImage: true,
             imgW: null, imgH: null, edgeTouch: false,
-            orderOff: false, orderChanged: false,
+            orderOff: false, orderChanged: false, deleted: [],
         });
     });
 
@@ -592,6 +593,7 @@ function selectEntry(idx) {
     document.getElementById('labelInput').disabled = true;
     document.getElementById('btnApply').disabled = true;
     document.getElementById('btnNextBox').disabled = !hasBoxes;
+    document.getElementById('btnDeleteBox').disabled = true;
     document.getElementById('btnAddBox').disabled = !(canEditBoxes(entry) && entry.hasImage);
     document.getElementById('btnFlagBox').disabled = true;
     document.getElementById('btnFlagFrame').disabled = !entry.hasRecord;
@@ -1199,6 +1201,36 @@ function finishDrawBox() {
     scheduleDraftSave();
 }
 
+// ── 박스 삭제 ─────────────────────────────────────────────
+function deleteSelectedBox() {
+    if (currentIndex < 0 || selectedBox === null || boxDrag || drawBox) return;
+    const entry = entries[currentIndex];
+    if (!canEditBoxes(entry)) return;
+    const index = selectedBox;
+    const box = entry.boxes[index];
+    if (!box) return;
+
+    entry.boxes.splice(index, 1);
+    // 원본 JSON에 있던 박스만 '삭제 목록'에 남긴다 (방금 추가한 박스는 지우면 원래대로일 뿐)
+    const tracked = !box.added && !!box.objectID;
+    if (tracked) entry.deleted.push(box.objectID);
+    syncDataOrder(entry);
+    computeEdges(entry);
+    computeOrder(entry);
+    recomputeDirty(entry);
+    if (!tracked && !box.added) entry.dirty = true;   // objectID가 없는 원본 박스
+    undoStack.push({ type: 'delete', entryIdx: currentIndex, box, index, tracked });
+
+    selectedBox = null;
+    deselectBox();
+    document.getElementById('btnNextBox').disabled = !entry.boxes.length;
+    updateListItem(currentIndex);
+    updateStatusFromEntries();
+    document.getElementById('boxInfo').textContent =
+        `박스 #${index+1} [${box.label === '' ? '?' : box.label}] 삭제됨 — Ctrl+Z로 되돌릴 수 있습니다 (남은 박스 ${entry.boxes.length}개)`;
+    scheduleDraftSave();
+}
+
 // ── 좌→우 정렬 ────────────────────────────────────────────
 function sortCurrentFrame() {
     if (currentIndex < 0) return;
@@ -1258,6 +1290,7 @@ function selectBox(idx) {
     document.getElementById('labelInput').disabled = false;
     document.getElementById('btnApply').disabled = false;
     document.getElementById('btnFlagBox').disabled = false;
+    document.getElementById('btnDeleteBox').disabled = !canEditBoxes(entry);
     document.getElementById('labelInput').value = box.label;
     document.getElementById('labelInput').select();
     document.getElementById('labelInput').focus();
@@ -1274,6 +1307,7 @@ function deselectBox() {
     document.getElementById('labelInput').value = '';
     document.getElementById('btnApply').disabled = true;
     document.getElementById('btnFlagBox').disabled = true;
+    document.getElementById('btnDeleteBox').disabled = true;
     setCoordInputsEnabled(false);
     if (currentIndex >= 0) {
         const entry = entries[currentIndex];
@@ -1514,6 +1548,29 @@ function undo() {
         return;
     }
 
+    // 박스 삭제 되돌리기 → 원래 자리에 다시 넣는다
+    if (action.type === 'delete') {
+        const entry = entries[action.entryIdx];
+        const at = Math.min(action.index, entry.boxes.length);
+        entry.boxes.splice(at, 0, action.box);
+        if (action.tracked) {
+            const k = entry.deleted.lastIndexOf(action.box.objectID);
+            if (k >= 0) entry.deleted.splice(k, 1);
+        }
+        syncDataOrder(entry);
+        computeEdges(entry);
+        computeOrder(entry);
+        recomputeDirty(entry);
+        updateListItem(action.entryIdx);
+        updateStatusFromEntries();
+        scheduleDraftSave();
+        if (action.entryIdx === currentIndex) {
+            document.getElementById('btnNextBox').disabled = false;
+            selectBox(at);   // 되살린 박스를 선택해 보여 준다
+        }
+        return;
+    }
+
     const { entryIdx, box } = action;
     const entry = entries[entryIdx];
     const boxIdx = entry.boxes.indexOf(box);
@@ -1600,7 +1657,7 @@ function saveJson() {
     URL.revokeObjectURL(a.href);
 
     const dirtyCount = entries.filter(e => e.dirty).length;
-    entries.forEach(e => { e.dirty = false; e.orderChanged = false; e.boxes.forEach(b => { b.modified = false; b.added = false; }); });
+    entries.forEach(e => { e.dirty = false; e.orderChanged = false; e.deleted = []; e.boxes.forEach(b => { b.modified = false; b.added = false; }); });
     populateList();
     if (currentIndex >= 0) selectEntry(currentIndex);
     updateStatusFromEntries();
@@ -1715,7 +1772,7 @@ function collectDraft() {
                 n: b.added ? 1 : 0,   // 이 도구에서 새로 추가한 박스
             });
         });
-        if (!boxes.length && !e.frameFlag && !e.unableToWork && !e.orderChanged) return;
+        if (!boxes.length && !e.frameFlag && !e.unableToWork && !e.orderChanged && !e.deleted.length) return;
         const d = {
             f: e.frameFlag ? 1 : 0, fr: e.frameReason || '',
             u: e.unableToWork ? 1 : 0, ur: e.unableReason || '',
@@ -1726,6 +1783,7 @@ function collectDraft() {
             d.o = e.boxes.map(b => b.objectID);
             d.oc = e.orderChanged ? 1 : 0;
         }
+        if (e.deleted.length) d.x = e.deleted.slice();   // 삭제한 원본 박스
         out[entryKey(e)] = d;
         n++;
     });
@@ -1777,6 +1835,12 @@ function applyDraft(draft) {
         if (!d) return;
         e.frameFlag = !!d.f; e.frameReason = d.fr || '';
         e.unableToWork = !!d.u; e.unableReason = d.ur || '';
+        if (Array.isArray(d.x) && d.x.length) {
+            // 삭제했던 박스를 다시 지운다 (이미 지워진 JSON을 불러왔어도 목록은 유지)
+            const del = new Set(d.x);
+            e.boxes = e.boxes.filter(b => !del.has(b.objectID));
+            e.deleted = d.x.slice();
+        }
         (d.b || []).forEach(sb => {
             // objectID 우선 매칭 (좌표 수정으로 정렬 순서가 바뀔 수 있으므로)
             let box = sb.id ? e.boxes.find(b => b.objectID === sb.id) : null;
@@ -1868,6 +1932,16 @@ document.addEventListener('keydown', (e) => {
         const dx = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0;
         const dy = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0;
         nudgeBox(dx, dy, e.altKey);
+        return;
+    }
+
+    // 박스 삭제: Delete 또는 Shift+Backspace (라벨 입력칸에 포커스가 있어도 동작),
+    // 입력칸 밖에서는 Backspace 단독으로도 삭제
+    if (selectedBox !== null && !e.metaKey && !e.ctrlKey && !e.altKey &&
+        (!isInput || e.target.id === 'labelInput') &&
+        (e.key === 'Delete' || (e.key === 'Backspace' && (e.shiftKey || !isInput)))) {
+        e.preventDefault();
+        deleteSelectedBox();
         return;
     }
 
