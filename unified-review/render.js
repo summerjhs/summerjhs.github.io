@@ -406,22 +406,16 @@ function handlesOf(sh, W, H){
   return out;
 }
 /* 확대 화면 위에 핸들을 그린다 (ipp = 이미지픽셀/화면픽셀 → 화면상 크기를 일정하게) */
-function drawEditHandles(ctx, shapes, W, H, vp, ipp, sel, hover){
+/* tool = {hoverHandles, mark:{shape,ring,i}, ghost:{x,y,kind}, line:{x1,y1,x2,y2}} — 점 추가·분할 도구용 */
+function drawEditHandles(ctx, shapes, W, H, vp, ipp, sel, hover, tool){
   ctx.save();
   ctx.translate(-vp.x, -vp.y);
   const R = Math.max(1, 5 * ipp), LW = Math.max(1, 1.5 * ipp);
-  /* 선택되지 않은 도형: 커서가 올라간 것만 옅게 강조 */
-  if(hover && hover.shape != null && (!sel || sel.i !== hover.shape)){
-    const sh = shapes[hover.shape];
-    if(sh && visibleShape(sh)){
-      ctx.strokeStyle = 'rgba(255,255,255,.95)'; ctx.lineWidth = Math.max(1, (VIEW.lineW + 2) * 1);
-      pathShape(ctx, sh, W, H); ctx.stroke();
-    }
-  }
-  const sh = sel && shapes[sel.i];
-  if(sh && visibleShape(sh)){
+  const drawHandles = idx => {
+    const sh = shapes[idx];
+    if(!sh || !visibleShape(sh)) return;
     for(const h of handlesOf(sh, W, H)){
-      const on = hover && hover.handle && hover.handle.ring === h.ring && hover.handle.i === h.i;
+      const on = hover && hover.shape === idx && hover.handle && hover.handle.ring === h.ring && hover.handle.i === h.i;
       const rr = on ? R * 1.45 : R;
       ctx.beginPath();
       if(h.kind === 'edge') ctx.rect(h.x - rr*0.8, h.y - rr*0.8, rr*1.6, rr*1.6);
@@ -430,6 +424,43 @@ function drawEditHandles(ctx, shapes, W, H, vp, ipp, sel, hover){
       ctx.fill();
       ctx.lineWidth = LW; ctx.strokeStyle = '#1f3a93'; ctx.stroke();
     }
+  };
+  /* 선택되지 않은 도형: 커서가 올라간 것만 옅게 강조 */
+  if(hover && hover.shape != null && (!sel || sel.i !== hover.shape)){
+    const sh = shapes[hover.shape];
+    if(sh && visibleShape(sh)){
+      ctx.strokeStyle = 'rgba(255,255,255,.95)'; ctx.lineWidth = Math.max(1, (VIEW.lineW + 2) * 1);
+      pathShape(ctx, sh, W, H); ctx.stroke();
+    }
+  }
+  if(sel) drawHandles(sel.i);
+  /* 도구 사용 중에는 커서가 올라간 폴리곤·폴리라인의 점도 보여 준다 (어느 점을 누를지 보이게) */
+  if(tool && tool.hoverHandles && hover && hover.shape != null && (!sel || sel.i !== hover.shape)){
+    const hs = shapes[hover.shape];
+    if(hs && (hs.kind === 'polygon' || hs.kind === 'polyline')) drawHandles(hover.shape);
+  }
+  if(tool){
+    if(tool.line){                              // 분할선 미리보기
+      ctx.save();
+      ctx.lineWidth = Math.max(1, 3.5 * ipp); ctx.strokeStyle = 'rgba(255,255,255,.9)';
+      ctx.beginPath(); ctx.moveTo(tool.line.x1, tool.line.y1); ctx.lineTo(tool.line.x2, tool.line.y2); ctx.stroke();
+      ctx.setLineDash([7 * ipp, 5 * ipp]);
+      ctx.lineWidth = Math.max(1, 2 * ipp); ctx.strokeStyle = '#ff2d2d';
+      ctx.beginPath(); ctx.moveTo(tool.line.x1, tool.line.y1); ctx.lineTo(tool.line.x2, tool.line.y2); ctx.stroke();
+      ctx.restore();
+    }
+    const dot = (x, y, fill) => {
+      ctx.beginPath(); ctx.arc(x, y, R * 1.5, 0, Math.PI*2);
+      ctx.fillStyle = fill; ctx.fill();
+      ctx.lineWidth = LW * 1.4; ctx.strokeStyle = '#ffffff'; ctx.stroke();
+    };
+    if(tool.mark && shapes[tool.mark.shape]){   // 분할의 첫 번째 점
+      const rr = ringsPx(shapes[tool.mark.shape], W, H)[tool.mark.ring];
+      const pt = rr && rr[tool.mark.i];
+      if(pt) dot(pt[0], pt[1], '#ff2d2d');
+    }
+    if(tool.ghost)                              // 누르면 선택될 점(빨강) / 변 위에 새로 생길 점(초록)
+      dot(tool.ghost.x, tool.ghost.y, tool.ghost.kind === 'edge' ? '#2ecc71' : '#ff2d2d');
   }
   ctx.restore();
 }

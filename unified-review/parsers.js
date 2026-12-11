@@ -158,10 +158,12 @@ function serializeVoc(doc, shapes){
   const clone = doc.cloneNode(true);
   const objs = [...clone.getElementsByTagName('object')];
   const keep = new Map();                                  // 원본 idx -> shape
-  for(const sh of shapes) if(sh.src && sh.src.fmt === 'voc') keep.set(sh.src.idx, sh);
-  objs.forEach((o, idx) => {
-    const sh = keep.get(idx);
-    if(!sh){ o.parentNode.removeChild(o); return; }         // 삭제된 객체
+  const extra = [];                                        // 분할로 새로 생긴 객체 (원본 <object>를 복제해 쓴다)
+  for(const sh of shapes) if(sh.src && sh.src.fmt === 'voc'){
+    if(sh.src.idx != null) keep.set(sh.src.idx, sh);
+    else if(sh.src.cloneOf != null) extra.push(sh);
+  }
+  const fill = (o, sh) => {
     const nm = o.getElementsByTagName('name')[0];
     if(nm) nm.textContent = CLS.nameOf(sh.cls);
     if(!shMoved(sh)) return;
@@ -173,7 +175,33 @@ function serializeVoc(doc, shapes){
       return;
     }
     const pg = o.getElementsByTagName('polygon')[0];
-    if(pg) sh.pts.forEach((pt, i) => { set(pg, 'x'+(i+1), pt[0]); set(pg, 'y'+(i+1), pt[1]); });
+    if(!pg) return;
+    const old = [...pg.children].filter(c => /^[xy]\d+$/.test(c.tagName));
+    if(old.length === sh.pts.length * 2){                   // 점 개수가 그대로면 값만 바꾼다
+      sh.pts.forEach((pt, i) => { set(pg, 'x'+(i+1), pt[0]); set(pg, 'y'+(i+1), pt[1]); });
+      return;
+    }
+    old.forEach(c => pg.removeChild(c));                    // 점이 늘거나 줄었으면 다시 쓴다
+    sh.pts.forEach((pt, i) => {
+      for(const [tag, v] of [['x'+(i+1), pt[0]], ['y'+(i+1), pt[1]]]){
+        const el = clone.createElementNS(pg.namespaceURI, tag);
+        el.textContent = String(Math.round(v)); pg.appendChild(el);
+      }
+    });
+  };
+  /* 새 객체는 원본이 아직 그대로일 때 복제해, 원본 바로 뒤에 넣는다 */
+  for(const sh of extra){
+    const t = objs[sh.src.cloneOf]; if(!t || !t.parentNode) continue;
+    const n = t.cloneNode(true);
+    fill(n, sh);
+    let after = t; while(after.nextSibling && after.nextSibling.__splitOf === t) after = after.nextSibling;
+    n.__splitOf = t;
+    t.parentNode.insertBefore(n, after.nextSibling);
+  }
+  objs.forEach((o, idx) => {
+    const sh = keep.get(idx);
+    if(!sh){ o.parentNode.removeChild(o); return; }         // 삭제된 객체
+    fill(o, sh);
   });
   return new XMLSerializer().serializeToString(clone);
 }
@@ -204,10 +232,12 @@ function parseLabelMe(obj){
 }
 function serializeLabelMe(obj, shapes){
   const out = JSON.parse(JSON.stringify(obj));
-  const keep = new Map();
-  for(const sh of shapes) if(sh.src && sh.src.fmt === 'labelme') keep.set(sh.src.idx, sh);
-  out.shapes = (obj.shapes || []).map((s, idx) => {
-    const sh = keep.get(idx); if(!sh) return null;
+  const keep = new Map(), extra = new Map();               // extra: 분할로 새로 생긴 객체 (원본 idx -> [shape])
+  for(const sh of shapes) if(sh.src && sh.src.fmt === 'labelme'){
+    if(sh.src.idx != null) keep.set(sh.src.idx, sh);
+    else if(sh.src.cloneOf != null){ const a = extra.get(sh.src.cloneOf) || []; a.push(sh); extra.set(sh.src.cloneOf, a); }
+  }
+  const mk = (s, sh) => {
     const c = JSON.parse(JSON.stringify(s));
     c.label = CLS.nameOf(sh.cls);
     if(shMoved(sh)){
@@ -215,7 +245,13 @@ function serializeLabelMe(obj, shapes){
       c.points = sh.pts.map(p => arrayStyle ? [ +p[0].toFixed(2), +p[1].toFixed(2) ] : {x:+p[0].toFixed(2), y:+p[1].toFixed(2)});
     }
     return c;
-  }).filter(Boolean);
+  };
+  out.shapes = [];
+  (obj.shapes || []).forEach((s, idx) => {
+    const sh = keep.get(idx);
+    if(sh) out.shapes.push(mk(s, sh));
+    for(const x of (extra.get(idx) || [])) out.shapes.push(mk(s, x));
+  });
   return JSON.stringify(out, null, 2);
 }
 
@@ -267,7 +303,10 @@ function serializeCoco(obj, keptAnnSet, clsOfAnn, shapeOfAnn){
   const nameToCat = {};
   for(const c of (obj.categories || [])) nameToCat[String(c.name).toLowerCase()] = c.id;
   const out = JSON.parse(JSON.stringify(obj));
-  out.annotations = (obj.annotations || []).filter(a => keptAnnSet.has(a)).map(a => {
+  /* 분할로 새로 생긴 annotation은 원본 목록에 없으므로 뒤에 덧붙인다 */
+  const baseAnns = obj.annotations || [], inBase = new Set(baseAnns);
+  const allAnns = baseAnns.filter(a => keptAnnSet.has(a)).concat([...keptAnnSet].filter(a => !inBase.has(a)));
+  out.annotations = allAnns.map(a => {
     const c = JSON.parse(JSON.stringify(a));
     const clsId = clsOfAnn.get(a);
     if(clsId != null){
@@ -468,21 +507,25 @@ function applyLabelitGeom(val, sh){
   }
   val.points = sh.pts.map(p => ({x:r2(p[0]), y:r2(p[1])}));
 }
-function serializeLabelit(records, kept, clsOf, fieldOf, shapeOf){
+function serializeLabelit(records, kept, clsOf, fieldOf, shapeOf, addAfter){
   const lines = [];
   for(const rec of records){
     const copy = Object.assign({}, rec);
     for(const gk of labelitGroups(rec)){
       const g = rec[gk], nd = [];
-      for(const d of (g.data || [])){
-        if(!kept.has(d)) continue;
-        const cd = JSON.parse(JSON.stringify(d));
-        const cls = clsOf.get(d);
-        if(cls != null) applyLabelitLabel(cd.value || (cd.value = {}), fieldOf.get(d), CLS.nameOf(cls));
-        const sh = shapeOf && shapeOf.get(d);
-        if(sh && shMoved(sh)) applyLabelitGeom(cd.value || (cd.value = {}), sh);
-        nd.push(cd);
-      }
+      /* addAfter: 분할로 새로 생긴 객체 (원본 객체 -> 그 뒤에 넣을 객체들) */
+      const emit = d => {
+        if(kept.has(d)){
+          const cd = JSON.parse(JSON.stringify(d));
+          const cls = clsOf.get(d);
+          if(cls != null) applyLabelitLabel(cd.value || (cd.value = {}), fieldOf.get(d), CLS.nameOf(cls));
+          const sh = shapeOf && shapeOf.get(d);
+          if(sh && shMoved(sh)) applyLabelitGeom(cd.value || (cd.value = {}), sh);
+          nd.push(cd);
+        }
+        for(const x of ((addAfter && addAfter.get(d)) || [])) emit(x);
+      };
+      for(const d of (g.data || [])) emit(d);
       copy[gk] = Object.assign({}, g, {data: nd});
     }
     lines.push(JSON.stringify(copy));

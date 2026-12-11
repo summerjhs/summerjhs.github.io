@@ -691,7 +691,8 @@ async function drawLightbox(){
     S.lbDim = {W:r.W, H:r.H, vp:r.vp};   // '라벨 영역만'으로 잘렸을 때 클릭 좌표 환산에 사용
     if(editMode)                          // 수정 모드: 꼭짓점 핸들을 위에 덧그린다
       drawEditHandles($('lbcv').getContext('2d'), shapesOf(it.base), r.W, r.H, r.vp, lbIpp(),
-                      (S.selBase === it.base && S.sel && S.sel.mode === 'shape') ? S.sel : null, editHover);
+                      (S.selBase === it.base && S.sel && S.sel.mode === 'shape') ? S.sel : null, editHover,
+                      toolOverlay(it.base, r.W, r.H));
   }catch(e){}
   updateLbCaption();
   if(loupeEnabled && lastMouse) drawLoupe();
@@ -709,6 +710,8 @@ function lbStep(d){
   const n = S.lbIdx + d;
   if(n < 0 || n >= S.items.length) return;
   S.lbIdx = n; S.selBase = S.items[n].base; S.sel = null;
+  splitA = null; toolHover = null; toolCursor = null; editHover = null;
+  if(editTool) setToolHint();
   S.lastViewed = {base:S.items[n].base, si:null};
   markSeen(S.items[n].base);
   renderSide(); drawLightbox().then(() => { if(actualSize) centerActualView(); });
@@ -813,7 +816,7 @@ function deleteShape(base, i){
   markChanged(base);
   S.sel = null;
   applyFilterSort(); syncLbIdx(base);
-  buildLegends(); renderSide(); drawLightbox();
+  updateStats(); buildLegends(); renderSide(); drawLightbox();
 }
 function markChanged(base){
   const d = S.docs.get(base);
@@ -985,7 +988,8 @@ function shWritePx(sh, rings, W, H){
 /* 되돌리기용 스냅샷 */
 function pushUndo(base, idx){
   const sh = shapesOf(base)[idx]; if(!sh) return;
-  editUndo.push({base, idx, pts: JSON.parse(JSON.stringify(sh.pts)),
+  /* 도형은 번호가 아니라 객체로 기억한다 (분할·삭제로 번호가 밀려도 엉뚱한 도형을 되돌리지 않게) */
+  editUndo.push({base, sh, pts: JSON.parse(JSON.stringify(sh.pts)),
                  rings: sh.rings ? JSON.parse(JSON.stringify(sh.rings)) : null, moved: !!sh.moved});
   if(editUndo.length > 100) editUndo.shift();
   updateEditStat();
@@ -993,11 +997,43 @@ function pushUndo(base, idx){
 function undoEdit(){
   const u = editUndo.pop();
   if(!u){ return false; }
-  const sh = shapesOf(u.base)[u.idx];
-  if(sh){ sh.pts = u.pts; if(u.rings) sh.rings = u.rings; sh.moved = u.moved; }
+  const arr = S.shapes.get(u.base) || [];
+  splitA = null; toolHover = null;
+  if(u.type === 'split'){                   // 분할 되돌리기: 새로 생긴 조각을 빼고 원래 폴리곤으로
+    const cur = (lbOn() && S.items[S.lbIdx]) ? S.items[S.lbIdx].base : null;
+    const k = arr.indexOf(u.nw);
+    if(k >= 0){ arr.splice(k, 1); shiftErrIdx(u.base, k, -1); }
+    u.sh.pts = u.pts; if(u.rings) u.sh.rings = u.rings; u.sh.moved = u.moved;
+    S.edited.add(u.base);
+    if(cur === u.base){ const i = arr.indexOf(u.sh); S.selBase = u.base; S.sel = i >= 0 ? {mode:'shape', i} : null; }
+    applyFilterSort(); if(cur) syncLbIdx(cur);
+    updateStats(); updateEditStat();
+    if(lbOn()){ renderSide(); drawLightbox(); }
+    if(editTool) setToolHint();
+    return true;
+  }
+  const sh = u.sh;
+  if(sh && arr.includes(sh)){ sh.pts = u.pts; if(u.rings) sh.rings = u.rings; sh.moved = u.moved; }
   S.edited.add(u.base);
-  updateEditStat(); drawLightbox();
+  updateEditStat();
+  if(lbOn()){ renderSide(); drawLightbox(); }
+  if(editTool) setToolHint();
   return true;
+}
+/* 도형이 끼어들거나 빠졌을 때, 오류 기록이 가리키는 객체 번호를 맞춘다
+   delta=+1: from번 자리에 새 도형이 들어옴 · delta=-1: from번 도형이 빠짐(그 도형의 오류는 삭제) */
+function shiftErrIdx(base, from, delta){
+  const errs = S.errors.get(base); if(!errs) return;
+  const na = [];
+  for(const e of errs){
+    if(e.kind === 'shape'){
+      if(delta < 0){ if(e.i === from) continue; if(e.i > from) e.i--; }
+      else if(e.i >= from) e.i++;
+    }
+    na.push(e);
+  }
+  if(na.length) S.errors.set(base, na); else S.errors.delete(base);
+  saveErrors();
 }
 function markEdited(base){
   S.edited.add(base); markChanged(base); updateEditStat();
@@ -1100,6 +1136,226 @@ function deleteVertex(sh, h, W, H){
   shWritePx(sh, rings, W, H);
   return true;
 }
+/* =======================================================================
+   수정 모드 도구 — ＋ 점 추가(P) · ✂ 폴리곤 분할(S)
+   ======================================================================= */
+let editTool = null;          // null | 'add' | 'split'
+let splitA = null;            // 분할의 첫 번째 점 {base, sh, ring, i}
+let toolHover = null;         // 커서 아래에서 누르면 잡힐 대상 {shape, ring, i|at, x, y, kind:'vertex'|'edge'}
+let toolCursor = null;        // 커서 위치(이미지 픽셀) — 분할선 미리보기용
+let toolMsg = '';             // 안내 줄에 잠깐 띄울 말
+/* labelit의 (회전) 박스에서 온 폴리곤은 꼭짓점 네 개로만 저장되므로 점을 늘리거나 나눌 수 없다 */
+function isBoxOrigin(sh){
+  const s = sh && sh.src;
+  if(!s || s.fmt !== 'labelit' || !s.ref) return false;
+  const v = s.ref.value || {};
+  return String(v.annotation || '').toUpperCase() === 'BOX' && !!v.coords;
+}
+function splitBlock(sh){
+  if(!sh) return '';
+  if(sh.kind !== 'polygon') return '폴리곤만 나눌 수 있습니다 (박스·폴리라인·점은 분할 대상이 아닙니다).';
+  if(isBoxOrigin(sh)) return '회전 박스로 저장된 객체는 나눌 수 없습니다.';
+  if(shRings(sh).length !== 1) return '구멍이 있거나 여러 조각으로 된 폴리곤은 나눌 수 없습니다.';
+  if(sh.pts.length < 4) return '점이 4개 이상인 폴리곤만 나눌 수 있습니다 — 먼저 점을 추가하세요.';
+  return '';
+}
+function setToolHint(msg){
+  toolMsg = msg || '';
+  const el = $('toolHint'); if(!el) return;
+  let t = '';
+  if(editTool === 'add') t = '＋ <b>점 추가</b> — 폴리곤·폴리라인의 <b>선 위를 클릭</b>하면 그 자리에 점이 생깁니다 (누른 채 끌면 바로 위치 조정) · 끝내기 <kbd>P</kbd> 또는 <kbd>Esc</kbd>';
+  else if(editTool === 'split') t = splitA
+    ? '✂ <b>분할</b> — <b>두 번째 점</b>을 클릭하면 두 점을 이은 선으로 나뉩니다 (선 위를 클릭하면 그 자리에 점을 만들어 사용) · 첫 점 다시 고르기 <kbd>Esc</kbd>'
+    : '✂ <b>분할</b> — 나눌 폴리곤의 <b>첫 번째 점</b>을 클릭하세요 (선 위를 클릭하면 그 자리에 점을 만들어 사용) · 끝내기 <kbd>S</kbd> 또는 <kbd>Esc</kbd>';
+  el.innerHTML = (toolMsg ? `<span class="tool-msg">${esc(toolMsg)}</span>` + (t ? '<br>' : '') : '') + t;
+  el.hidden = !(t || toolMsg);
+  const base = $('editHintText'); if(base) base.hidden = !!t;
+}
+function syncToolUi(){
+  const a = $('toolAdd'), s = $('toolSplit');
+  if(a){ a.classList.toggle('on', editTool === 'add'); a.setAttribute('aria-pressed', editTool === 'add' ? 'true' : 'false'); }
+  if(s){ s.classList.toggle('on', editTool === 'split'); s.setAttribute('aria-pressed', editTool === 'split' ? 'true' : 'false'); }
+  setToolHint();
+}
+function setEditTool(t, msg){
+  editTool = (t && editMode) ? t : null;
+  splitA = null; toolHover = null; toolCursor = null; editHover = null; editDrag = null;
+  syncToolUi();
+  if(msg) setToolHint(msg);
+  if(editMode) $('lbcv').style.cursor = 'default';
+  if(lbOn()) drawLightbox();
+}
+/* 커서 근처의 점(우선) 또는 변 위의 가장 가까운 자리 */
+function toolPick(x, y){
+  const it = S.items[S.lbIdx], d = S.lbDim; if(!it || !d || !editTool) return null;
+  const shapes = shapesOf(it.base), W = d.W, H = d.H;
+  const tol = 10 * lbIpp();
+  const only = (editTool === 'split' && splitA) ? splitA : null;       // 두 번째 점은 같은 폴리곤에서만
+  let bestV = null, bdV = tol * tol, bestE = null, bdE = tol * tol;
+  shapes.forEach((sh, si) => {
+    if(only ? sh !== only.sh : !visibleShape(sh)) return;
+    if(editTool === 'split' ? !!splitBlock(sh) : (sh.kind !== 'polygon' && sh.kind !== 'polyline') || isBoxOrigin(sh)) return;
+    shReadPx(sh, W, H).forEach((r, ring) => {
+      if(only && ring !== only.ring) return;
+      const n = r.length, segs = sh.kind === 'polygon' ? n : n - 1;
+      for(let i = 0; i < n; i++){
+        const dv = (r[i][0] - x)**2 + (r[i][1] - y)**2;
+        if(dv <= bdV){ bdV = dv; bestV = {shape:si, ring, i, x:r[i][0], y:r[i][1], kind:'vertex'}; }
+        if(i >= segs) continue;
+        const a = r[i], b = r[(i + 1) % n], dx = b[0] - a[0], dy = b[1] - a[1], L = dx*dx + dy*dy;
+        const t = L ? Math.max(0, Math.min(1, ((x - a[0])*dx + (y - a[1])*dy) / L)) : 0;
+        const px = a[0] + t*dx, py = a[1] + t*dy, de = (px - x)**2 + (py - y)**2;
+        if(de <= bdE){ bdE = de; bestE = {shape:si, ring, at:i + 1, x:px, y:py, kind:'edge'}; }
+      }
+    });
+  });
+  return bestV || bestE;
+}
+/* 캔버스에 덧그릴 도구 표시 (drawEditHandles로 전달) */
+function toolOverlay(base, W, H){
+  if(!editTool) return null;
+  const shapes = shapesOf(base), o = {hoverHandles:true, mark:null, ghost:null, line:null};
+  let a = null;
+  if(splitA && splitA.base === base){
+    const si = shapes.indexOf(splitA.sh);
+    if(si >= 0){
+      o.mark = {shape:si, ring:splitA.ring, i:splitA.i};
+      const r = shReadPx(splitA.sh, W, H)[splitA.ring]; a = r && r[splitA.i];
+    }
+  }
+  if(toolHover && !editDrag) o.ghost = {x:toolHover.x, y:toolHover.y, kind:toolHover.kind};
+  const end = (toolHover && !editDrag) ? toolHover : toolCursor;
+  if(a && end) o.line = {x1:a[0], y1:a[1], x2:end.x, y2:end.y};
+  return o;
+}
+function toolSelect(base, si){
+  if(S.sel && S.sel.mode === 'shape' && S.sel.i === si && S.selBase === base) return;
+  S.selBase = base; S.sel = {mode:'shape', i:si};
+}
+function insertVertexOnSeg(sh, ring, at, x, y, W, H){
+  const rings = shReadPx(sh, W, H);
+  rings[ring].splice(at, 0, [x, y]);
+  shWritePx(sh, rings, W, H);
+}
+/* 도구가 켜진 상태의 mousedown. true = 여기서 처리 끝 */
+function toolMouseDown(e, it, p){
+  const shapes = shapesOf(it.base), W = p.W, H = p.H;
+  const tp = toolPick(p.x, p.y);
+  if(editTool === 'add'){
+    if(!tp) return false;                   // 선·점 근처가 아니면 평소 수정 모드처럼 (선택·이동)
+    const sh = shapes[tp.shape];
+    toolSelect(it.base, tp.shape);
+    let handle = {ring:tp.ring, i:tp.i, kind:'vertex'}, added = false;
+    if(tp.kind === 'edge'){
+      pushUndo(it.base, tp.shape);
+      insertVertexOnSeg(sh, tp.ring, tp.at, tp.x, tp.y, W, H);
+      markEdited(it.base);
+      handle = {ring:tp.ring, i:tp.at, kind:'vertex'}; added = true;
+    }
+    /* 방금 만든 점(또는 원래 있던 점)을 그대로 끌 수 있게 한다 */
+    editDrag = {mode:'handle', shape:tp.shape, handle, moved:false, skipUndo:added, base:it.base,
+                start:{cx:e.clientX, cy:e.clientY}};
+    toolHover = null; setToolHint();
+    renderSide(); drawLightbox();
+    suppressClick = true; e.preventDefault();
+    return true;
+  }
+  /* ---- 분할 ---- */
+  suppressClick = true; e.preventDefault();
+  if(!tp){
+    if(!splitA){
+      const hi = hitTest(shapes, p.x, p.y, W, H);
+      if(hi >= 0){
+        const why = splitBlock(shapes[hi]);
+        if(why) setToolHint(why);
+        else { toolSelect(it.base, hi); setToolHint(); renderSide(); drawLightbox(); }   // 점이 보이도록 선택만
+      }
+    }
+    return true;
+  }
+  const sh = shapes[tp.shape];
+  let vi = tp.i;
+  if(tp.kind === 'edge'){                   // 선 위를 눌렀으면 그 자리에 점을 만들어 쓴다
+    pushUndo(it.base, tp.shape);
+    insertVertexOnSeg(sh, tp.ring, tp.at, tp.x, tp.y, W, H);
+    markEdited(it.base);
+    vi = tp.at;
+    if(splitA && splitA.sh === sh && splitA.ring === tp.ring && tp.at <= splitA.i) splitA.i++;
+  }
+  toolHover = null;
+  if(!splitA){
+    splitA = {base:it.base, sh, ring:tp.ring, i:vi};
+    toolSelect(it.base, tp.shape);
+    setToolHint(); renderSide(); drawLightbox();
+    return true;
+  }
+  if(vi === splitA.i){                      // 같은 점을 다시 누르면 첫 점 선택 해제
+    splitA = null; setToolHint(); renderSide(); drawLightbox();
+    return true;
+  }
+  const n = sh.pts.length, gap = Math.abs(vi - splitA.i);
+  if(gap === 1 || gap === n - 1){
+    setToolHint('바로 이웃한 점끼리는 나눌 수 없습니다 — 한 칸 이상 떨어진 점을 고르세요.');
+    renderSide(); drawLightbox();
+    return true;
+  }
+  splitPolygon(it.base, tp.shape, splitA.i, vi);
+  return true;
+}
+/* ---- 분할로 생기는 새 객체의 '원본' 정보 (저장할 때 원본 포맷으로 내보내기 위함) ---- */
+function nextCocoId(like){
+  let mx = 0;
+  const see = a => { if(a && typeof a.id === 'number' && a.id > mx) mx = a.id; };
+  for(const a of ((S.coco && S.coco.json && S.coco.json.annotations) || [])) see(a);
+  for(const [, arr] of S.shapes) for(const sh of arr) if(sh.src && sh.src.fmt === 'coco') see(sh.src.ann);
+  return typeof like === 'number' ? mx + 1 : `${like}_split${mx + 1}`;
+}
+function nextLabelitId(base, s){
+  const cur = s.ref && s.ref.objectID;
+  if(cur == null) return cur;
+  const m = String(cur).match(/^(.*?)(\d+)$/);
+  if(!m) return `${cur}_split${Date.now().toString(36)}`;
+  let mx = 0;
+  const see = id => { const k = String(id == null ? '' : id).match(/^(.*?)(\d+)$/); if(k && k[1] === m[1]) mx = Math.max(mx, +k[2]); };
+  for(const d of (((s.rec || {})[s.grp] || {}).data || [])) see(d.objectID);
+  for(const sh of shapesOf(base)) if(sh.src && sh.src.fmt === 'labelit' && sh.src.rec === s.rec && sh.src.ref) see(sh.src.ref.objectID);
+  return typeof cur === 'number' ? mx + 1 : m[1] + (mx + 1);
+}
+function splitSrc(base, sh){
+  const s = sh.src || {};
+  if(s.fmt === 'voc' || s.fmt === 'labelme') return {fmt:s.fmt, idx:null, cloneOf: s.idx != null ? s.idx : s.cloneOf};
+  if(s.fmt === 'coco' && s.ann) return {fmt:'coco', ann:Object.assign({}, s.ann, {id: nextCocoId(s.ann.id)})};
+  if(s.fmt === 'labelit' && s.ref){
+    const ref = JSON.parse(JSON.stringify(s.ref));
+    if(ref.objectID != null) ref.objectID = nextLabelitId(base, s);
+    return {fmt:'labelit', rec:s.rec, grp:s.grp, idx:null, ref, field:s.field, after:s.ref};
+  }
+  return {fmt:s.fmt || 'yolo', raw:null};
+}
+/* 폴리곤을 a번 점과 b번 점을 이은 선으로 둘로 나눈다. 두 조각 모두 a·b 두 점을 갖는다. */
+function splitPolygon(base, idx, a, b){
+  const arr = S.shapes.get(base), sh = arr && arr[idx];
+  if(!sh || splitBlock(sh)) return false;
+  if(a > b){ const t = a; a = b; b = t; }
+  const cp = l => l.map(q => [q[0], q[1]]);
+  const p1 = cp(sh.pts.slice(a, b + 1)), p2 = cp(sh.pts.slice(b).concat(sh.pts.slice(0, a + 1)));
+  if(p1.length < 3 || p2.length < 3) return false;
+  const nw = {cls:sh.cls, kind:'polygon', pts:p2, norm:sh.norm, attrs:Object.assign({}, sh.attrs),
+              src:splitSrc(base, sh), moved:true};
+  editUndo.push({type:'split', base, sh, nw, pts:sh.pts, rings:sh.rings || null, moved:!!sh.moved});
+  if(editUndo.length > 100) editUndo.shift();
+  if(sh.rings && sh.rings.length){ sh.rings = [p1]; nw.rings = [p2]; }
+  sh.pts = p1; sh.moved = true;
+  arr.splice(idx + 1, 0, nw);                 // 새 조각은 원래 객체 바로 다음 번호
+  shiftErrIdx(base, idx + 1, +1);
+  S.selBase = base; S.sel = {mode:'shape', i:idx};
+  markEdited(base);
+  setEditTool(null, `폴리곤을 둘로 나눴습니다 → #${idx + 1}, #${idx + 2} · 되돌리기 ⌘/Ctrl+Z`);   // 한 번 나누면 도구는 꺼진다
+  applyFilterSort(); syncLbIdx(base);
+  updateStats(); buildLegends(); renderSide(); drawLightbox();
+  return true;
+}
+
 /* 끌기 중에는 화면 갱신을 프레임당 한 번으로 묶는다 */
 let editRaf = 0;
 function editRedraw(){
@@ -1109,6 +1365,7 @@ function editRedraw(){
 function setEditMode(on){
   editMode = on;
   editHover = null; editDrag = null;
+  editTool = null; splitA = null; toolHover = null; toolCursor = null; syncToolUi();
   document.body.classList.toggle('editing', on);
   const b = $('editBtn'); if(b){ b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); }
   const h = $('editHint'); if(h) h.hidden = !on;
@@ -1305,7 +1562,7 @@ $('lbcv').addEventListener('mousemove', e => {
     if(!editDrag.moved){
       if(Math.abs(e.clientX - editDrag.start.cx) < DRAG_EPS && Math.abs(e.clientY - editDrag.start.cy) < DRAG_EPS) return;
       editDrag.moved = true;
-      pushUndo(editDrag.base, editDrag.shape);
+      if(!editDrag.skipUndo) pushUndo(editDrag.base, editDrag.shape);   // 방금 추가한 점은 이미 기록됨
     }
     const sh = shapesOf(editDrag.base)[editDrag.shape];
     if(sh){
@@ -1316,7 +1573,16 @@ $('lbcv').addEventListener('mousemove', e => {
     if(loupeEnabled) drawLoupe();
     return;
   }
-  if(editMode){                           // 커서 아래 핸들/도형 강조
+  if(editMode && editTool){               // 점 추가·분할 도구: 잡힐 점/자리를 미리 보여 준다
+    const p = lbPoint(e), it = S.items[S.lbIdx];
+    toolHover = (p.inside && it) ? toolPick(p.x, p.y) : null;
+    toolCursor = p.inside ? {x:p.x, y:p.y} : null;
+    const hs = toolHover ? toolHover.shape : ((p.inside && it) ? hitTest(shapesOf(it.base), p.x, p.y, p.W, p.H) : -1);
+    const vtx = toolHover && toolHover.kind === 'vertex';
+    editHover = hs >= 0 ? {shape:hs, handle: vtx ? {ring:toolHover.ring, i:toolHover.i} : null, key:'tool'} : null;
+    $('lbcv').style.cursor = toolHover ? 'pointer' : 'default';
+    editRedraw();
+  } else if(editMode){                    // 커서 아래 핸들/도형 강조
     const p = lbPoint(e);
     const pick = p.inside ? editPick(p.x, p.y) : null;
     const key = pick ? `${pick.shape}:${pick.handle ? pick.handle.ring + '-' + pick.handle.i : 'x'}` : '';
@@ -1353,8 +1619,9 @@ $('lbcv').addEventListener('mousedown', e => {
   const it = S.items[S.lbIdx]; if(!it) return;
   const p = lbPoint(e); if(!p.inside) return;
   /* 수정 모드에서 도형·손잡이를 잡았으면 좌표 수정, 그 밖에는 누락 박스 그리기 */
+  if(editMode && editTool && toolMouseDown(e, it, p)) return;
   const pick = editMode ? editPick(p.x, p.y) : null;
-  if(!pick){ startMissDraw(e, it.base, p); return; }
+  if(!pick){ if(!editTool) startMissDraw(e, it.base, p); return; }   // 도구 사용 중에는 누락 박스를 그리지 않는다
   if(e.shiftKey && pick.handle){          // Shift+클릭 = 꼭짓점 삭제
     const sh = shapesOf(it.base)[pick.shape];
     pushUndo(it.base, pick.shape);
@@ -1391,6 +1658,7 @@ $('lbcv').addEventListener('dblclick', e => {
   const it = S.items[S.lbIdx]; if(!it) return;
   const p = lbPoint(e); if(!p.inside) return;
   if(editMode){                           // 수정 모드: 변 위에 꼭짓점 추가
+    if(editTool) return;
     const sel = (S.selBase === it.base && S.sel && S.sel.mode === 'shape') ? S.sel.i : -1;
     const sh = sel >= 0 ? shapesOf(it.base)[sel] : null;
     if(sh){
@@ -1414,6 +1682,10 @@ document.addEventListener('keydown', e => {
   const t = e.target;
   if(e.key === 'Escape' && document.querySelector('.menu.open')){ closeMenus(); e.preventDefault(); return; }
   if(e.key === 'Escape' && missDraw){ cancelMissDraw(); e.preventDefault(); return; }   // 그리던 박스 취소
+  if(e.key === 'Escape' && editTool && lbOn()){            // 도구: 첫 점 취소 → 도구 끄기
+    if(splitA){ splitA = null; setToolHint(); drawLightbox(); } else setEditTool(null);
+    e.preventDefault(); return;
+  }
   if((e.metaKey || e.ctrlKey) && e.code === 'KeyZ'){        // 좌표 수정 되돌리기
     if(editUndo.length){ undoEdit(); e.preventDefault(); }
     return;
@@ -1421,6 +1693,10 @@ document.addEventListener('keydown', e => {
   if(t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT')) return;
   if(e.key === '/' && !lbOn()){ $('q').focus(); $('q').select(); e.preventDefault(); return; }
   if(e.code === 'KeyE'){ setEditMode(!editMode); e.preventDefault(); return; }
+  if(editMode && lbOn() && !e.metaKey && !e.ctrlKey && !e.altKey){
+    if(e.code === 'KeyP'){ setEditTool(editTool === 'add' ? null : 'add'); e.preventDefault(); return; }
+    if(e.code === 'KeyS'){ setEditTool(editTool === 'split' ? null : 'split'); e.preventDefault(); return; }
+  }
   if(e.code === 'Digit0' || e.code === 'Numpad0'){ setActualSize(!actualSize); e.preventDefault(); return; }
   if(e.code === 'KeyH'){
     const on = !$('showShapes').checked;
@@ -1567,7 +1843,7 @@ function download(blob, filename){
 /* ========================= 수정 라벨 내보내기 ========================= */
 function exportLabels(){
   if(!S.changed.size && !S.cocoChanged && !S.labelitChanged){
-    alert('변경된 라벨이 없습니다.\n(클래스 수정 · 좌표 수정 · 객체 삭제 후 저장하세요.)'); return;
+    alert('변경된 라벨이 없습니다.\n(클래스 수정 · 좌표 수정 · 점 추가 · 폴리곤 분할 · 객체 삭제 후 저장하세요.)'); return;
   }
   const entries = [];
   for(const base of S.changed){
@@ -1581,13 +1857,16 @@ function exportLabels(){
     entries.push({name, data:_enc(text)});
   }
   if(S.labelitChanged && S.labelit){
-    const kept = new Set(), clsOf = new Map(), fieldOf = new Map(), shOf = new Map();
+    const kept = new Set(), clsOf = new Map(), fieldOf = new Map(), shOf = new Map(), addAfter = new Map();
     for(const [, arr] of S.shapes) for(const sh of arr)
       if(sh.src && sh.src.fmt === 'labelit'){
         kept.add(sh.src.ref); clsOf.set(sh.src.ref, sh.cls);
         fieldOf.set(sh.src.ref, sh.src.field); shOf.set(sh.src.ref, sh);
+        if(sh.src.after){                       // 분할로 새로 생긴 객체 → 원본 객체 뒤에 넣는다
+          const a = addAfter.get(sh.src.after) || []; a.push(sh.src.ref); addAfter.set(sh.src.after, a);
+        }
       }
-    const text = serializeLabelit(S.labelit.records, kept, clsOf, fieldOf, shOf);
+    const text = serializeLabelit(S.labelit.records, kept, clsOf, fieldOf, shOf, addAfter);
     const nm = S.labelit.file ? S.labelit.file.name.replace(/\.(json|jsonl|ndjson)$/i, '') : 'labelit';
     entries.push({name: nm + '_edited.json', data:_enc(text)});
   }
@@ -1604,7 +1883,7 @@ function exportLabels(){
   } else {
     download(zipStore(entries), `labels_edited_${todayYMD()}.zip`);
   }
-  alert(`수정된 라벨 ${entries.length}개를 내보냈습니다.\n원본 라벨을 이 파일로 교체하세요.\n(클래스 수정 · 객체 삭제 · 좌표 수정 모두 반영)`);
+  alert(`수정된 라벨 ${entries.length}개를 내보냈습니다.\n원본 라벨을 이 파일로 교체하세요.\n(클래스 수정 · 객체 삭제 · 좌표 수정 · 점 추가 · 폴리곤 분할 모두 반영)`);
 }
 
 /* ========================= 오류 CSV ========================= */
@@ -2118,6 +2397,12 @@ $('clearErrors').addEventListener('click', () => {
   applyFilterSort(); S.page = 0; renderPage();
   if(lbOn()){ renderSide(); drawLightbox(); }
 });
+
+/* 수정 모드 도구 버튼 */
+for(const [id, tool] of [['toolAdd', 'add'], ['toolSplit', 'split']]){
+  const b = $(id); if(!b) continue;
+  b.addEventListener('click', e => { setEditTool(editTool === tool ? null : tool); e.currentTarget.blur(); });
+}
 
 /* ========================= 페이지 이탈 방지 ========================= */
 /* 맥 트랙패드에서 두 손가락으로 가로로 쓸면 브라우저가 '뒤로 가기'를 실행한다.

@@ -266,4 +266,12 @@ header h1 .sub{background:var(--panel2);border:1px solid var(--border);border-ra
 #editHint{margin-top:8px;color:#ffe08a;font-size:11.5px;text-align:center;line-height:1.7;
   background:rgba(255,224,138,.10);border:1px solid rgba(255,224,138,.35);border-radius:9px;padding:5px 10px;max-width:920px}
 #editHint b{color:#fff3c4}
+.edit-tools{display:flex;gap:8px;align-items:center;justify-content:center;flex-wrap:wrap;margin-bottom:4px}
+.edit-tools .et-label{font-weight:700;color:#fff3c4}
+.tool-btn{font:inherit;font-size:12px;line-height:1.3;padding:4px 10px;border-radius:8px;cursor:pointer;
+  color:#ffe08a;background:rgba(255,255,255,.08);border:1px solid rgba(255,224,138,.55)}
+.tool-btn:hover{background:rgba(255,255,255,.18)}
+.tool-btn.on{background:#ffd400;border-color:#ffd400;color:#1b1b1b;font-weight:700}
+.tool-btn kbd{margin-left:3px}
+#toolHint .tool-msg{color:#fff;background:rgba(255,45,45,.85);padding:1px 7px;border-radius:6px}
 body.editing #lbcv{cursor:default}
